@@ -96,7 +96,6 @@ def replace_grant(db, user_id, method, code_hash, expires_at=None):
 
 
 def send_recovery_email(settings, email, code):
-    provider, key, sender = settings
     subject = "CivicAI Bangladesh password reset"
     text = (
         f"CivicAI Bangladesh-এর পাসওয়ার্ড বদলানোর কোড: {code}\n"
@@ -104,6 +103,11 @@ def send_recovery_email(settings, email, code):
         f"Your CivicAI Bangladesh password reset code is {code}. It expires in 10 minutes. "
         "If you did not request a reset, ignore this email.\n"
     )
+    deliver_email(settings, email, subject, text)
+
+
+def deliver_email(settings, email, subject, text):
+    provider, key, sender = settings
     if provider == "brevo":
         name, address = parseaddr(sender)
         response = httpx.post(

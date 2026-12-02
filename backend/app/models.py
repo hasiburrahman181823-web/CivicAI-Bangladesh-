@@ -71,6 +71,33 @@ class TicketMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class TicketAssignment(Base):
+    __tablename__ = "ticket_assignments"
+    complaint_id: Mapped[str] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), primary_key=True)
+    ward: Mapped[str] = mapped_column(String(120))
+    department: Mapped[str] = mapped_column(String(120))
+    officer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    response_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    resolution_photo_id: Mapped[str | None] = mapped_column(ForeignKey("ticket_evidence.id"))
+
+
+class TicketNotice(Base):
+    __tablename__ = "ticket_notices"
+    __table_args__ = (Index("ix_ticket_notices_schedule", "state", "send_after", "id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    complaint_id: Mapped[str] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    channel: Mapped[str] = mapped_column(String(8))
+    officer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    response_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(default=0)
+    send_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class TicketEvent(Base):
     __tablename__ = "ticket_events"
     __table_args__ = (Index("ix_ticket_events_complaint_order", "complaint_id", "id"),)

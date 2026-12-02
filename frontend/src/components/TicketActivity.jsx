@@ -120,6 +120,91 @@ function AdminIntake({item, t, language, path}) {
   </>;
 }
 
+function TicketWorkflow({item, path, admin, language, datetime, refresh}) {
+  const [action, setAction] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const w = item.workflow;
+  const bn = language === 'bn';
+  const tr = (english, bangla) => bn ? bangla : english;
+  const resolved = item.status === 'Resolved';
+
+  async function submit(event, kind) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    let body;
+    if (kind === 'assignment') {
+      const local = String(form.get('response_due_at'));
+      form.set('response_due_at', new Date(local + ':00+06:00').toISOString());
+      body = JSON.stringify(Object.fromEntries(form));
+    } else if (kind === 'resolution') body = form;
+    else if (kind === 'reopen') body = JSON.stringify({body: form.get('body')});
+    setBusy(true);
+    setFailed(false);
+    try {
+      await request(path + '/' + kind, {method: 'POST', body});
+      setAction('');
+      refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!admin && !w && !resolved) return null;
+  return <section className="ticket-section">
+    <h3>{tr('Assignment and resolution', 'দায়িত্ব বণ্টন ও সমাধান')}</h3>
+    {w && <dl className="ticket-definition">
+      <div><dt>{tr('Ward', 'ওয়ার্ড')}</dt><dd>{w.ward}</dd></div>
+      <div><dt>{tr('Department', 'বিভাগ')}</dt><dd>{w.department}</dd></div>
+      {admin && <div><dt>{tr('Officer', 'কর্মকর্তা')}</dt><dd>{w.officer_email}</dd></div>}
+      <div><dt>{tr('Response deadline', 'উত্তর দেওয়ার সময়সীমা')}</dt><dd>{datetime.format(new Date(w.response_due_at))}</dd></div>
+      {w.overdue && <div><dt>{tr('Overdue', 'সময় পেরিয়েছে')}</dt><dd>{w.escalated_at ? tr('Escalated for follow-up', 'ঊর্ধ্বতন পর্যালোচনায় পাঠানো হয়েছে') : tr('Awaiting acknowledgement', 'উত্তরের অপেক্ষায়')}</dd></div>}
+      {w.responded_at && <div><dt>{tr('First staff response', 'কর্মকর্তার প্রথম সাড়া')}</dt><dd>{datetime.format(new Date(w.responded_at))}</dd></div>}
+      {admin && w.notifications?.length > 0 && <div><dt>{tr('Automatic notifications', 'স্বয়ংক্রিয় নোটিফিকেশন')}</dt><dd><ul>
+        {w.notifications.map(({id, kind, channel, state}) => <li key={id}>
+          {kind === 'assigned' ? tr('Assignment', 'বরাদ্দ') : tr('Overdue', 'সময় পেরিয়েছে')} · {channel === 'sms' ? 'SMS' : tr('Email', 'ইমেইল')} · {{
+            pending: tr('Queued', 'অপেক্ষায়'), processing: tr('Sending', 'পাঠানো হচ্ছে'),
+            accepted: tr('Accepted by provider', 'প্রদানকারী গ্রহণ করেছে'), cancelled: tr('Cancelled', 'বাতিল'),
+            unconfigured: tr('Missing delivery settings', 'পাঠানোর সেটিংস অনুপস্থিত'),
+            unknown: tr('Check provider dashboard', 'প্রদানকারীর ড্যাশবোর্ড দেখুন'),
+            rejected: tr('Sending failed', 'পাঠানো যায়নি'),
+          }[state] || state}
+        </li>)}
+      </ul></dd></div>}
+      {w.resolution_note && <div><dt>{tr('Resolution', 'সমাধান')}</dt><dd>{w.resolution_note}</dd></div>}
+      {w.resolution_photo_id && <div><dt>{tr('Proof', 'সমাধানের প্রমাণ')}</dt><dd><a href={API + '/api' + path + '/evidence/' + w.resolution_photo_id}>{tr('Download photo', 'ছবি ডাউনলোড করুন')}</a></dd></div>}
+    </dl>}
+    {admin && !resolved && <div>
+      <button type="button" className="ticket-button" onClick={() => setAction('assignment')}>{w ? tr('Reassign', 'পুনরায় বরাদ্দ') : tr('Assign ticket', 'টিকিট বরাদ্দ')}</button>
+      {w && <button type="button" className="ticket-button" onClick={() => setAction('resolution')}>{tr('Resolve with proof', 'প্রমাণসহ সমাধান')}</button>}
+    </div>}
+    {admin && w && !resolved && !w.responded_at && <form onSubmit={event => submit(event, 'response')}>
+      <button className="ticket-button" disabled={busy}>{tr('Acknowledge as assigned officer', 'দায়িত্বপ্রাপ্ত কর্মকর্তা হিসেবে সাড়া দিন')}</button>
+    </form>}
+    {admin && w?.overdue && !w.escalated_at && <form onSubmit={event => submit(event, 'escalation')}>
+      <button className="ticket-button" disabled={busy}>{tr('Escalate overdue ticket', 'সময় পেরোনো টিকিট ঊর্ধ্বতন পর্যালোচনায় পাঠান')}</button>
+    </form>}
+    {!admin && resolved && <button type="button" className="ticket-button" onClick={() => setAction('reopen')}>{tr('Reopen ticket', 'টিকিট পুনরায় খুলুন')}</button>}
+    {action && <form key={action} className="ticket-form" onSubmit={event => submit(event, action)}>
+      {action === 'assignment' && <>
+        <label>{tr('Ward', 'ওয়ার্ড')}<input name="ward" defaultValue={w?.ward} required maxLength={120}/></label>
+        <label>{tr('Department', 'বিভাগ')}<input name="department" defaultValue={w?.department} required maxLength={120}/></label>
+        <label>{tr('Staff email', 'কর্মকর্তার ইমেইল')}<input name="officer_email" type="email" defaultValue={w?.officer_email} required maxLength={254}/></label>
+        <label>{tr('Response deadline (Bangladesh time)', 'উত্তরের সময়সীমা (বাংলাদেশ সময়)')}<input name="response_due_at" type="datetime-local" required/></label>
+      </>}
+      {action === 'resolution' && <>
+        <label>{tr('Resolution note', 'সমাধানের বিবরণ')}<textarea name="note" required minLength={10} maxLength={500}/></label>
+        <label>{tr('Photo of resolution (up to 2 MB)', 'সমাধানের ছবি (সর্বোচ্চ ২ MB)')}<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required/></label>
+      </>}
+      {action === 'reopen' && <label>{tr('Why is further work needed?', 'কেন আরও কাজ দরকার?')}<textarea name="body" required minLength={2} maxLength={1000}/></label>}
+      <button className="ticket-button" disabled={busy}>{tr('Save', 'সেভ করুন')}</button>
+    </form>}
+    {failed && <p role="alert">{tr('Could not save. Check the details and your permissions.', 'সেভ করা যায়নি। তথ্য ও অনুমতি যাচাই করুন।')}</p>}
+  </section>;
+}
+
 export function TicketActivity({id, language, admin = false}) {
   const t = language === 'bn' ? bn : en;
   const path = '/tickets/' + id;
@@ -217,6 +302,8 @@ export function TicketActivity({id, language, admin = false}) {
       </section>}
     </>}
     {admin && <AdminIntake item={item} t={t} language={language} path={path}/>}
+    <TicketWorkflow key={id} item={item} path={path} admin={admin} language={language} datetime={datetime}
+      refresh={() => setVersion(previous => previous + 1)}/>
     <section className="ticket-section">
       <h3><Bell size={18}/>{t.history}</h3>
       <ul className="ticket-timeline">{[...item.history].reverse().map(event => <li key={event.id}>

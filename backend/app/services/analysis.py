@@ -29,7 +29,9 @@ def analyze(text, category_model=None, language="English", occurred_at=None):
         else:
             prediction["category"]["policy_override"] = category
     severity = prediction["severity"]["label"] if prediction else None
-    base = {"Low": 20, "Medium": 35, "High": 55}.get(severity, 20)
+    severity_confidence = prediction["severity"]["confidence"] if prediction else None
+    trusted_severity = severity if severity_confidence is not None and severity_confidence >= .70 else None
+    base = {"Low": 20, "Medium": 35, "High": 55}.get(trusted_severity, 20)
     evidence = []
     score = base
     for name, words, points in [
@@ -46,17 +48,15 @@ def analyze(text, category_model=None, language="English", occurred_at=None):
     forecast = predict_forecast(category, occurred_at) if occurred_at else None
     category_confidence = prediction["category"]["confidence"] if prediction and not prediction["category"].get("policy_override") else None
     low_confidence = category_confidence is None or category_confidence < .70
-    if prediction:
-        severity_confidence = prediction["severity"]["confidence"]
-        low_confidence = low_confidence or severity_confidence is None or severity_confidence < .70
+    low_confidence = low_confidence or trusted_severity is None
     priority = 'Critical' if score >= 75 else 'High' if score >= 55 else 'Medium' if score >= 35 else 'Low'
     return {
         "category": category, "severity": severity, "priority": priority, "score": score,
         "confidence": category_confidence, "low_confidence": low_confidence,
-        "method": "Trained severity plus policy adjustments" if prediction else "Transparent keyword and policy rules",
+        "method": "Trained severity plus policy adjustments" if trusted_severity else "Transparent keyword and policy rules",
         "requires_review": True, "keywords": matches.get(category, []),
-        "breakdown": [{"label": f"Trained severity: {severity}" if severity else "Base review score",
-                       "points": base, "keywords": prediction["severity"]["features"] if prediction else []}] + evidence,
+        "breakdown": [{"label": f"Trained severity: {trusted_severity}" if trusted_severity else "Base review score",
+                       "points": base, "keywords": prediction["severity"]["features"] if trusted_severity else []}] + evidence,
         "models": prediction, "forecast": forecast,
         "limitations": "Suggested priority requires human confirmation. Confidence describes text classification, not priority or incident verification.",
     }
@@ -85,30 +85,33 @@ def candidate_context(item, other):
 
 def duplicate_candidates(item, others, encoder=None):
     ready = []
+    tokens = set(re.findall(r"\w+", item.text.casefold()))
     for other in others:
         if other.id == getattr(item, "id", None) or other.status == "Resolved":
             continue
         context = candidate_context(item, other)
         if context is not None:
-            ready.append((other, *context))
+            other_tokens = set(re.findall(r"\w+", other.text.casefold()))
+            lexical = len(tokens & other_tokens) / max(1, len(tokens | other_tokens))
+            ready.append((other, *context, lexical))
     if not ready:
         return []
+    semantic = {}
     if encoder is not None:
-        limited = ready[:100]
+        limited = sorted(ready, key=lambda entry: (-entry[3], entry[1], entry[0].id))[:100]
         vectors = encoder.encode([item.text, *[x[0].text for x in limited]], normalize_embeddings=True)
-        scores = vectors[1:] @ vectors[0]
-        scored = zip(limited, scores, strict=True)
-        threshold, method = .65, "Multilingual MiniLM similarity"
-    else:
-        def lexical(other):
-            a, b = set(re.findall(r"\w+", item.text.lower())), set(re.findall(r"\w+", other.text.lower()))
-            return len(a & b) / max(1, len(a | b))
-        scored = ((context, lexical(context[0])) for context in ready)
-        threshold, method = .20, "Lexical overlap"
+        semantic = {entry[0].id: float(score) for entry, score in zip(limited, vectors[1:] @ vectors[0], strict=True)}
     results = []
-    for (other, hours, distance), score in scored:
-        if score >= threshold:
-            results.append({"id": other.id, "title": other.title, "similarity": round(float(score), 3),
-                            "distance_m": round(distance) if distance is not None else None,
-                            "hours_apart": round(hours, 1), "method": method, "requires_review": True})
+    for other, hours, distance, lexical in ready:
+        embedding = semantic.get(other.id)
+        if lexical < .20 and (embedding is None or embedding < .65):
+            continue
+        use_embedding = embedding is not None and embedding >= .65
+        score = embedding if use_embedding else lexical
+        results.append({"id": other.id, "title": other.title, "similarity": round(score, 3),
+                        "lexical_similarity": round(lexical, 3), "semantic_similarity": embedding,
+                        "distance_m": round(distance) if distance is not None else None,
+                        "hours_apart": round(hours, 1),
+                        "method": "Multilingual MiniLM similarity" if use_embedding else "Lexical overlap",
+                        "requires_review": True})
     return sorted(results, key=lambda x: x["similarity"], reverse=True)[:5]

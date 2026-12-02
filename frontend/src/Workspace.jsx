@@ -34,6 +34,8 @@ export default function Workspace({initialSession,onExit,onLogout,languageContro
  if (filters.start) searchParams.set('after', filters.start + 'T00:00:00+06:00');
  if (filters.end) searchParams.set('before', filters.end + 'T23:59:59.999+06:00');
  if (filter === 'Awaiting human review') searchParams.set('review_only', 'true');
+ else if (filter === 'Urgent review') searchParams.set('urgent_review', 'true');
+ else if (filter === 'Overdue response') searchParams.set('overdue', 'true');
  else if (filter !== 'All statuses') searchParams.set('status', filter);
  const searchQuery = searchParams.toString();
  useEffect(() => { setReportPage(0); }, [searchQuery]);
@@ -152,7 +154,7 @@ export default function Workspace({initialSession,onExit,onLogout,languageContro
      <div className="section-title"><div><h2>{t("Latest community reports")} <span className="count">{formatNumber.format(visibleRecords.length)}</span></h2><p>{t("Every report is a step toward a solution.")}</p></div><button className="text-button" onClick={()=>navigate('Complaints')}>{t("View all complaints")} <MoveUpRight size={15}/></button></div>
      <ComplaintTable records={visibleRecords.slice(0,4)} onSelect={setSelected}/>
     </>}
-    {page==='Complaints'&&<><div className="toolbar"><div className="search-box"><Search size={18}/><input placeholder={t("Search reports, locations or IDs")} value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label={t("Filter status")} value={filter} onChange={e=>setFilter(e.target.value)}>{['All statuses','Awaiting human review','Submitted','Under review','In progress','Resolved'].map(s=><option key={s} value={s}>{t(s)}</option>)}</select>{(mode==='demo'||session?.role==='admin')&&<button className="secondary" onClick={exportCSV}><Download size={16}/>{t("Export")}</button>}</div>{!preview && serverRecords === null
+    {page==='Complaints'&&<><div className="toolbar"><div className="search-box"><Search size={18}/><input placeholder={t("Search reports, locations or IDs")} value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label={t("Filter status")} value={filter} onChange={e=>setFilter(e.target.value)}>{['All statuses','Awaiting human review','Submitted','Under review','In progress','Resolved', ...(!preview ? ['Urgent review', 'Overdue response'] : [])].map(s=><option key={s} value={s}>{s === 'Overdue response' && language === 'bn' ? 'উত্তরের সময় পেরিয়েছে' : t(s)}</option>)}</select>{(mode==='demo'||session?.role==='admin')&&<button className="secondary" onClick={exportCSV}><Download size={16}/>{t("Export")}</button>}</div>{!preview && serverRecords === null
       ? <p role="status">{t('Loading reports…')}</p>
       : <ComplaintTable records={preview ? filtered : serverRecords.slice(0, reportPageSize)} onSelect={setSelected}/>}
     {!preview && (reportPage > 0 || serverRecords?.length > reportPageSize) && <div className="toolbar" aria-label={t('Complaint pages')}>

@@ -16,8 +16,9 @@ os.environ['DATABASE_URL'] = 'sqlite:///' + str(Path(tempfile.mkdtemp()) / 'test
 from fastapi.testclient import TestClient
 from backend.app.main import app, limits, hasher
 from backend.app.db import Base, SessionLocal, get_db
-from backend.app.models import CitizenContact, Complaint, ComplaintIntake, EmailResetCode, TicketEvent, User
+from backend.app.models import CitizenContact, Complaint, ComplaintIntake, EmailResetCode, TicketAssignment, TicketEvent, TicketNotice, User
 from backend.app.routers import recovery, tickets
+from backend.app.services import notifications
 from backend.app.security import JWT_SECRET, SESSION_AUDIENCE, SESSION_ISSUER
 
 def payload(**changes):
@@ -28,6 +29,135 @@ def register_citizen(client, credentials):
     return client.post("/api/auth/register", json={
         "name": "Test Citizen", "mobile": "০১৭০০০০১২৩৪", **credentials,
     })
+
+
+def test_urgent_review_filter_includes_high_severity_without_changing_priority():
+    limits.clear()
+    staff = {"email": "urgent-review@example.org", "password": "test-urgent-review-1234"}
+    with TestClient(app) as admin:
+        with SessionLocal() as db:
+            db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
+            db.commit()
+        ids = []
+        for i in range(3):
+            created = admin.post("/api/complaints", json=payload(title=f"Urgent fixture {i}"))
+            assert created.status_code == 200
+            ids.append(created.json()["id"])
+        with SessionLocal() as db:
+            for ticket_id, severity, requires_review in zip(ids, ("High", "Low", "High"), (True, True, False), strict=True):
+                item = db.get(Complaint, ticket_id)
+                item.priority = "Low"
+                item.analysis = {**item.analysis, "severity": severity, "requires_review": requires_review}
+            db.commit()
+        assert admin.get("/api/admin/complaints?urgent_review=true").status_code == 401
+        assert admin.post("/api/auth/admin/login", json=staff).status_code == 200
+        rows = admin.get("/api/admin/complaints?urgent_review=true&search=Urgent%20fixture").json()
+        assert [(row["id"], row["priority"]) for row in rows] == [(ids[0], "Low")]
+        rows = admin.get("/api/admin/complaints?search=Urgent%20fixture").json()
+        assert {row["id"] for row in rows} == set(ids)
+
+
+def test_assignment_deadline_resolution_proof_and_owner_reopen():
+    limits.clear()
+    staff = {"email": "workflow-officer@example.org", "password": "test-workflow-officer-1234"}
+    owner = {"email": "workflow-citizen@example.org", "password": "test-workflow-citizen-1234"}
+    with TestClient(app) as citizen, TestClient(app) as admin:
+        with SessionLocal() as db:
+            db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
+            db.commit()
+        assert admin.post("/api/auth/admin/login", json=staff).status_code == 200
+        assert register_citizen(citizen, owner).status_code == 200
+        assert citizen.post("/api/auth/login", json=owner).status_code == 200
+        created = citizen.post("/api/complaints", json=payload())
+        assert created.status_code == 200, created.text
+        ticket_id = created.json()["id"]
+        path = f"/api/tickets/{ticket_id}"
+        assignment = {"ward": "10", "department": "Water", "officer_email": staff["email"],
+                      "response_due_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+        assert citizen.post(path + "/assignment", json=assignment).status_code == 403
+        assert admin.post(path + "/assignment", json=assignment).status_code == 200
+        assert "officer_email" not in citizen.get(path).json()["workflow"]
+        assert admin.post(path + "/escalation").status_code == 409
+        with SessionLocal() as db:
+            db.get(TicketAssignment, ticket_id).response_due_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            db.commit()
+        overdue = admin.get("/api/admin/complaints?overdue=true").json()
+        assert ticket_id in {item["id"] for item in overdue}
+        assert admin.post(path + "/escalation").json()["escalated_at"] is not None
+        assert admin.post(path + "/response").json()["responded_at"] is not None
+        response = admin.patch(f"/api/admin/complaints/{ticket_id}",
+                               json={"status": "Resolved", "priority": "High", "note": "Repaired pipe"})
+        assert response.status_code == 409
+        photo = io.BytesIO()
+        Image.new("RGB", (16, 16), "blue").save(photo, "PNG")
+        resolution = admin.post(path + "/resolution", data={"note": "Replaced the leaking pipe"},
+                                files={"photo": ("repair.png", photo.getvalue(), "image/png")})
+        assert resolution.status_code == 200, resolution.text
+        proof_id = resolution.json()["resolution_photo_id"]
+        assert citizen.get(path + "/evidence/" + proof_id).status_code == 200
+        assert admin.post(path + "/reopen", json={"body": "Pipe still leaking"}).status_code == 403
+        assert citizen.post(path + "/reopen", json={"body": "Pipe still leaking"}).json()["status"] == "Under review"
+        assert citizen.post(path + "/reopen", json={"body": "Pipe still leaking"}).status_code == 409
+
+
+def test_assignment_and_deadline_notifications_are_dispatched_once(monkeypatch):
+    limits.clear()
+    officer = {"email": "notice-officer@example.org", "password": "notification-staff-password"}
+    supervisor = "notice-supervisor@example.org"
+    delivered = []
+    monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "false")
+    with TestClient(app) as admin:
+        with SessionLocal() as db:
+            for address in (officer["email"], supervisor):
+                db.add(User(email=address, password_hash=hasher.hash(officer["password"]), role="admin"))
+            db.commit()
+        assert admin.post("/api/auth/admin/login", json=officer).status_code == 200
+        monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "true")
+        monkeypatch.setenv("TICKET_SUPERVISOR_EMAIL", supervisor)
+        monkeypatch.setattr(notifications, "channels", lambda: ["email", "sms"])
+        monkeypatch.setattr(notifications, "mail_settings", lambda: ("brevo", "test", "no-reply@example.org"))
+        monkeypatch.setattr(notifications, "deliver_email",
+                            lambda _, to, subject, body: delivered.append(("email", to, subject, body)))
+        monkeypatch.setattr(notifications, "send_sms",
+                            lambda to, body: delivered.append(("sms", to, "", body)) or True)
+        for acknowledge in (False, True):
+            created = admin.post("/api/complaints", json=payload())
+            assert created.status_code == 200
+            ticket_id = created.json()["id"]
+            path = f"/api/tickets/{ticket_id}"
+            deadline = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+            report = {"ward": "10", "department": "Water", "officer_email": officer["email"],
+                      "response_due_at": deadline}
+            for _ in range(2):
+                assert admin.post(path + "/assignment", json=report).status_code == 200
+            previous = len(delivered)
+            notifications.deliver_batch()
+            notifications.deliver_batch()
+            assert {message[0] for message in delivered[previous:]} == {"email", "sms"}
+            assert len(delivered) - previous == 2
+            assert all(message[1] == officer["email"] for message in delivered[previous:])
+            assert all("school" not in message[3] and "01700001234" not in message[3]
+                       for message in delivered[previous:])
+            if acknowledge:
+                assert admin.post(path + "/response").status_code == 200
+            with SessionLocal() as db:
+                past = datetime.now(timezone.utc) - timedelta(minutes=1)
+                db.get(TicketAssignment, ticket_id).response_due_at = past
+                notices = db.scalars(select(TicketNotice).where(
+                    TicketNotice.complaint_id == ticket_id, TicketNotice.kind == "overdue")).all()
+                assert len(notices) == 2
+                for notice in notices:
+                    notice.response_due_at = notice.send_after = past
+                db.commit()
+            previous = len(delivered)
+            notifications.deliver_batch()
+            notifications.deliver_batch()
+            if acknowledge:
+                assert len(delivered) == previous
+            else:
+                assert len(delivered) - previous == 2
+                assert all(message[1] == supervisor for message in delivered[previous:])
+                assert admin.get(path).json()["workflow"]["escalated_at"] is not None
 
 
 def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers():

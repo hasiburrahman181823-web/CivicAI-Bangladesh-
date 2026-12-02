@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import hashlib
 import io
@@ -18,7 +19,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import ALLOWED_HOSTS, CORS_ORIGINS, PRODUCTION
 from .db import Base, engine, get_db
-from .models import AdminExportAudit, Audit, CitizenContact, Complaint, ComplaintIntake, LoginSession, TicketEvent, TicketMessage, User
+from .models import AdminExportAudit, Audit, CitizenContact, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User
 from .schemas import Credentials, Registration, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
 from .ml.embeddings import load_encoder
@@ -29,6 +30,7 @@ from .routers.recovery import router as recovery_router
 from .routers.tickets import router as ticket_router
 from .services.intake import masked_contact, seal_intake, vault
 from .services.evidence import evidence_json, evidence_record, prepare_evidence
+from .services.notifications import enabled as ticket_notices_enabled, run_notifications, stop_notifications
 from .privacy import redact_input, redact_contact
 from .security import COOKIE, RequestProtection, configure_limit_store, get_session, guarded_password_operation, hasher, issue_session, limits, session_digest, throttle
 from .ml.integrity import verify_artifacts
@@ -49,10 +51,17 @@ async def lifespan(app):
         connection.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_complaints_owner_created ON complaints (owner_id, created_at DESC)"
         ))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_complaints_occurred_at ON complaints (occurred_at)"
+        ))
     encoder = load_encoder()
     text_model = load_text()
     load_intake_model()
-    yield
+    worker = asyncio.create_task(run_notifications()) if ticket_notices_enabled() else None
+    try:
+        yield
+    finally:
+        await stop_notifications(worker)
 
 app = FastAPI(title="CivicAI Bangladesh", lifespan=lifespan, docs_url=None,
               redoc_url=None, openapi_url=None if PRODUCTION else "/openapi.json")
@@ -302,17 +311,25 @@ def admin_filters(status: str = Query(default="", max_length=24),
                   category: str = Query(default="", max_length=32),
                   area: str = Query(default="", max_length=120),
                   after: datetime | None = None, before: datetime | None = None,
-                  search: str = Query(default="", max_length=120), review_only: bool = False):
+                  search: str = Query(default="", max_length=120), review_only: bool = False,
+                  overdue: bool = False, urgent_review: bool = False):
     if any(value is not None and value.tzinfo is None for value in (after, before)):
         raise HTTPException(422, "Filters must include timezone information")
     if after and before and after > before:
         raise HTTPException(422, "The start date must precede the end date")
     query = select(Complaint, ComplaintIntake).outerjoin(ComplaintIntake)
+    if overdue:
+        query = query.join(TicketAssignment, Complaint.id == TicketAssignment.complaint_id).where(
+            Complaint.status != "Resolved", TicketAssignment.responded_at.is_(None),
+            TicketAssignment.response_due_at <= datetime.now(timezone.utc))
     if status:
         query = query.where(Complaint.status == status)
-    if review_only:
+    if review_only or urgent_review:
         query = query.where(Complaint.status != "Resolved",
                             Complaint.analysis["requires_review"].as_boolean().is_not(False))
+    if urgent_review:
+        query = query.where(or_(Complaint.priority.in_(("High", "Critical")),
+                                Complaint.analysis["severity"].as_string() == "High"))
     if category:
         query = query.where(Complaint.category == category)
     if area:
@@ -370,6 +387,8 @@ def review(complaint_id: str, data: ReviewInput, user=Depends(admin), db=Depends
     item = db.get(Complaint, complaint_id, with_for_update=True)
     if not item:
         raise HTTPException(404, 'Complaint not found')
+    if data.status == 'Resolved' and item.status != 'Resolved' and db.get(TicketAssignment, item.id):
+        raise HTTPException(409, 'Use the resolution form to attach proof for this assigned ticket')
     if data.duplicate_of:
         target = db.get(Complaint, data.duplicate_of)
         if not target or target.id == item.id or target.duplicate_of:
@@ -394,7 +413,14 @@ def duplicates(complaint_id: str, request: Request, user=Depends(admin), db=Depe
     item = db.get(Complaint, complaint_id)
     if not item:
         raise HTTPException(404, 'Complaint not found')
-    return duplicate_candidates(item, db.scalars(recent_complaints()).all(), encoder)
+    window = timedelta(hours=72)
+    query = (
+        select(Complaint)
+        .where(Complaint.id != item.id, Complaint.status != 'Resolved',
+               Complaint.occurred_at.between(item.occurred_at - window, item.occurred_at + window))
+        .order_by(Complaint.occurred_at.desc(), Complaint.id)
+    )
+    return duplicate_candidates(item, db.scalars(query).all(), encoder)
 
 @app.get('/api/admin/audit')
 def audit(user=Depends(admin), db=Depends(get_db)):

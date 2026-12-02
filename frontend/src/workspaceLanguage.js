@@ -362,6 +362,7 @@ const bn = {
   '{count} records': '{count}টি রেকর্ড',
   'Filter the report to 5000 complaints or fewer': 'ফিল্টার দিয়ে অভিযোগের সংখ্যা ৫,০০০ বা কম করুন।',
   'Linked complaint': 'যুক্ত অভিযোগ',
+  'Urgent review': 'জরুরি রিভিউ',
   'Awaiting human review': 'মানব পর্যালোচনার অপেক্ষায়',
   'Filter by area': 'এলাকা দিয়ে ফিল্টার করুন',
   'Incident from (Bangladesh time)': 'ঘটনার শুরুর তারিখ (বাংলাদেশ সময়)',

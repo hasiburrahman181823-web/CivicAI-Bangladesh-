@@ -4,7 +4,6 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-from scipy.special import softmax
 
 ARTIFACTS = Path(os.getenv("CIVICAI_ARTIFACTS", Path(__file__).resolve().parents[2] / "ml_training/artifacts"))
 
@@ -13,6 +12,8 @@ def load_text():
     return joblib.load(file) if file.is_file() else None
 
 def predict_text(bundle, text, language):
+    from scipy.special import softmax
+
     vectorizer = bundle["vectorizer"]
     features = vectorizer.transform([text])
     if features.nnz < 5:

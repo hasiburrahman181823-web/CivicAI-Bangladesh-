@@ -3,21 +3,30 @@ import math
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, select
 
 from ..db import get_db
-from ..models import Audit, Complaint, ComplaintIntake, TicketEvent, TicketEvidence, TicketMessage, TicketVideoEvidence
+from ..models import Audit, Complaint, ComplaintIntake, TicketAssignment, TicketEvent, TicketEvidence, TicketMessage, TicketNotice, TicketVideoEvidence, User
 from ..privacy import redact_contact
 from ..schemas import ContactAccessInput, FollowupInput
 from ..security import get_session, throttle
-from ..services.evidence import MEDIA_EXTENSIONS, MAX_EVIDENCE, evidence_json, evidence_record, prepare_evidence
+from ..services.evidence import MEDIA_EXTENSIONS, MAX_EVIDENCE, MAX_IMAGE_SIZE, evidence_json, evidence_record, prepare_evidence, sanitize_image
 from ..services.intake import contact_reviewers, masked_contact, open_intake
+from ..services.notifications import queue_assignment_notices
 
 
 router = APIRouter(prefix="/api/tickets")
 EVIDENCE_MODELS = (TicketEvidence, TicketVideoEvidence)
+
+
+class AssignmentInput(BaseModel):
+    ward: str = Field(min_length=1, max_length=120)
+    department: str = Field(min_length=1, max_length=120)
+    officer_email: str = Field(min_length=3, max_length=254)
+    response_due_at: AwareDatetime
 
 
 def ticket_access(complaint_id, request, db, *, lock=False):
@@ -92,6 +101,9 @@ def ticket(complaint_id: uuid.UUID, request: Request, db=Depends(get_db)):
                     for event in reversed(events)],
         "evidence": sorted(evidence, key=lambda entry: entry["created_at"]),
     }
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment:
+        result["workflow"] = workflow_view(assignment, item, user, db)
     if not events or events[-1].created_at > item.created_at:
         result["history"].insert(0, {"id": 0, "status": "Submitted", "created_at": utc(item.created_at)})
     if user.role == "admin":
@@ -102,6 +114,138 @@ def ticket(complaint_id: uuid.UUID, request: Request, db=Depends(get_db)):
             "can_reply": item.owner_id is not None,
         })
     return result
+
+
+def workflow_view(assignment, item, user, db):
+    result = {
+        "ward": assignment.ward, "department": assignment.department,
+        "response_due_at": utc(assignment.response_due_at),
+        "responded_at": assignment.responded_at, "escalated_at": assignment.escalated_at,
+        "overdue": item.status != "Resolved" and assignment.responded_at is None
+        and utc(assignment.response_due_at) <= datetime.now(timezone.utc),
+        "resolution_note": assignment.resolution_note,
+        "resolution_photo_id": assignment.resolution_photo_id,
+    }
+    if user.role == "admin":
+        result["officer_email"] = db.get(User, assignment.officer_id).email
+        result["notifications"] = [dict(row) for row in db.execute(
+            select(TicketNotice.id, TicketNotice.kind, TicketNotice.channel, TicketNotice.state)
+            .where(TicketNotice.complaint_id == item.id, TicketNotice.officer_id == assignment.officer_id,
+                   TicketNotice.response_due_at == assignment.response_due_at)
+            .order_by(TicketNotice.id.desc()).limit(4)
+        ).mappings()]
+    return result
+
+
+def staff_workflow(complaint_id, request, db):
+    item, user = ticket_access(complaint_id, request, db, lock=True)
+    if user.role != "admin":
+        raise HTTPException(403, "Review staff access required")
+    throttle(request, "ticket-workflow", 30, identity=str(user.id))
+    return item, user
+
+
+def audit_workflow(db, item, user, event):
+    db.add(Audit(actor_id=user.id, complaint_id=item.id, action=json.dumps({"event": event})))
+
+
+@router.post("/{complaint_id}/assignment")
+def assign_ticket(complaint_id: uuid.UUID, payload: AssignmentInput, request: Request, db=Depends(get_db)):
+    item, user = staff_workflow(complaint_id, request, db)
+    ward, department = payload.ward.strip(), payload.department.strip()
+    officer = db.scalar(select(User).where(User.email == payload.officer_email.strip().lower(), User.role == "admin"))
+    if not ward or not department or officer is None or payload.response_due_at <= datetime.now(timezone.utc):
+        raise HTTPException(422, "Provide a ward, department, staff account and a future response deadline")
+    if item.status == "Resolved":
+        raise HTTPException(409, "Reopen this ticket before assigning it")
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment and (assignment.ward, assignment.department, assignment.officer_id,
+                       utc(assignment.response_due_at)) == (ward, department, officer.id, payload.response_due_at):
+        return workflow_view(assignment, item, user, db)
+    if assignment is None:
+        assignment = TicketAssignment(complaint_id=item.id)
+        db.add(assignment)
+    assignment.ward, assignment.department, assignment.officer_id = ward, department, officer.id
+    assignment.response_due_at = payload.response_due_at
+    queue_assignment_notices(db, assignment)
+    audit_workflow(db, item, user, "ticket_assigned")
+    db.commit()
+    return workflow_view(assignment, item, user, db)
+
+
+@router.post("/{complaint_id}/response")
+def respond_to_assignment(complaint_id: uuid.UUID, request: Request, db=Depends(get_db)):
+    item, user = staff_workflow(complaint_id, request, db)
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment is None or item.status == "Resolved" or assignment.officer_id != user.id:
+        raise HTTPException(409, "An open assignment for this officer is required")
+    if assignment.responded_at is None:
+        assignment.responded_at = datetime.now(timezone.utc)
+        audit_workflow(db, item, user, "officer_acknowledged")
+        db.commit()
+    return workflow_view(assignment, item, user, db)
+
+
+@router.post("/{complaint_id}/escalation")
+def escalate_ticket(complaint_id: uuid.UUID, request: Request, db=Depends(get_db)):
+    item, user = staff_workflow(complaint_id, request, db)
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment is None or not workflow_view(assignment, item, user, db)["overdue"]:
+        raise HTTPException(409, "Only overdue unanswered assignments can be escalated")
+    if assignment.escalated_at is None:
+        assignment.escalated_at = datetime.now(timezone.utc)
+        audit_workflow(db, item, user, "response_sla_escalated")
+        db.commit()
+    return workflow_view(assignment, item, user, db)
+
+
+@router.post("/{complaint_id}/resolution")
+def resolve_ticket(complaint_id: uuid.UUID, request: Request, note: str = Form(..., min_length=10, max_length=500),
+                   photo: UploadFile = File(...), db=Depends(get_db)):
+    item, user = staff_workflow(complaint_id, request, db)
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment is None or item.status == "Resolved":
+        raise HTTPException(409, "An open assignment is required")
+    note = redact_contact(note.strip())
+    if len(note) < 10:
+        raise HTTPException(422, "Explain what was done to resolve the ticket")
+    blob = sanitize_image(photo.file.read(MAX_IMAGE_SIZE + 1))
+    evidence = TicketEvidence(id=str(uuid.uuid4()), complaint_id=item.id, image=blob, size=len(blob))
+    db.add(evidence)
+    db.flush()
+    assignment.resolution_note = note
+    assignment.resolution_photo_id = evidence.id
+    assignment.responded_at = assignment.responded_at or datetime.now(timezone.utc)
+    item.status = "Resolved"
+    item.analysis = {**item.analysis, "requires_review": False, "review_note": note}
+    db.add(TicketEvent(complaint_id=item.id, status=item.status))
+    audit_workflow(db, item, user, "ticket_resolved_with_evidence")
+    db.commit()
+    return workflow_view(assignment, item, user, db)
+
+
+@router.post("/{complaint_id}/reopen")
+def reopen_ticket(complaint_id: uuid.UUID, payload: FollowupInput, request: Request, db=Depends(get_db)):
+    item, user = ticket_access(complaint_id, request, db, lock=True)
+    if user.role != "citizen" or item.owner_id != user.id:
+        raise HTTPException(403, "Only the registered ticket owner can reopen it")
+    throttle(request, "ticket-reopen", 10, identity=str(user.id))
+    if item.status != "Resolved":
+        raise HTTPException(409, "Only a resolved ticket can be reopened")
+    item.status = "Under review"
+    item.analysis = {**item.analysis, "requires_review": True}
+    assignment = db.get(TicketAssignment, item.id)
+    if assignment:
+        assignment.response_due_at = datetime.now(timezone.utc) + timedelta(hours=48)
+        assignment.responded_at = assignment.escalated_at = None
+        assignment.resolution_note = assignment.resolution_photo_id = None
+        queue_assignment_notices(db, assignment)
+    db.add(TicketEvent(complaint_id=item.id, status=item.status))
+    db.add(TicketMessage(complaint_id=item.id, author_id=user.id, author_role=user.role,
+                         body=redact_contact(payload.body)))
+    audit_workflow(db, item, user, "ticket_reopened")
+    db.commit()
+    return {"status": item.status}
 
 
 @router.post("/{complaint_id}/messages", status_code=201)
