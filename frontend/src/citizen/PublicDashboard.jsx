@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {Activity, ArrowRight, BarChart3, CheckCircle2, ClipboardList, Clock, Download, Search, UserRound} from 'lucide-react';
 import {request} from '../api/client';
+import {WardReport} from '../components/CivicOperations';
 import {ClosureBenchmark} from '../components/ModelTools';
 import {useWorkspaceLanguage} from '../workspaceLanguage';
 
@@ -80,6 +81,7 @@ export function PublicDashboard({t, language, headingRef, models, preview, sessi
         </>}
     </section>
 
+    {!preview && <WardReport language={language}/>}
     <section className="citizen-card citizen-dashboard-research" aria-labelledby="citizen-research-heading">
       <h2 id="citizen-research-heading">{d.research}</h2>
       <p>{d.researchHelp}</p>

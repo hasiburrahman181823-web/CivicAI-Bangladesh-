@@ -1,3 +1,4 @@
+import {draftRequest} from './draftStorage';
 import React, {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft, ArrowRight, Bot, CheckCircle2, ClipboardList, Construction,
@@ -343,6 +344,49 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
   const [suggestion, setSuggestion] = useState(null);
   const [suggestionError, setSuggestionError] = useState(null);
   const [evidence, setEvidence] = useState(null);
+  const [draftStatus, setDraftStatus] = useState('');
+  const draftKey = session?.email ?? 'guest';
+  const draftWords = language === 'bn' ? {
+    save: 'খসড়া রাখুন', load: 'খসড়া খুলুন', remove: 'খসড়া মুছুন',
+    help: 'এই ব্রাউজারে লেখা ও সংযুক্তি থাকবে। মোবাইল নম্বর রাখা হবে না।',
+    saved: 'খসড়া রাখা হয়েছে।', loaded: 'খসড়া খোলা হয়েছে।', removed: 'খসড়া মুছে ফেলা হয়েছে।',
+    missing: 'কোনো খসড়া নেই।', failed: 'ব্রাউজারে খসড়াটি ব্যবহার করা যাচ্ছে না।',
+  } : {
+    save: 'Save draft', load: 'Restore draft', remove: 'Delete draft',
+    help: 'This browser stores the text and attachment. Your phone number is excluded.',
+    saved: 'Draft saved.', loaded: 'Draft restored.', removed: 'Draft deleted.',
+    missing: 'No draft found.', failed: 'Draft storage is unavailable in this browser.',
+  };
+
+  async function manageDraft(operation) {
+    setAction('draft');
+    setDraftStatus('');
+    try {
+      if (operation === 'put') {
+        const {mobile, ...draftForm} = form;
+        await draftRequest('put', draftKey, {form: draftForm, evidence});
+        setDraftStatus('saved');
+      } else if (operation === 'delete') {
+        await draftRequest('delete', draftKey);
+        setDraftStatus('removed');
+      } else {
+        const draft = await draftRequest('get', draftKey);
+        if (draft) {
+          setForm({...emptyForm, ...draft.form, mobile: ''});
+          setEvidence(draft.evidence || null);
+          if (fileInput.current) fileInput.current.value = '';
+          setSuggestion(null);
+          setSuggestionError(null);
+          setError(null);
+        }
+        setDraftStatus(draft ? 'loaded' : 'missing');
+      }
+    } catch {
+      setDraftStatus('failed');
+    } finally {
+      setAction(null);
+    }
+  }
   const receiptHeading = useRef(null);
   const suggestionFeedback = useRef(null);
   const fileInput = useRef(null);
@@ -439,6 +483,8 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       const path = withEvidence ? '/complaints/with-evidence' : '/complaints';
       const result = await request(path, {method: 'POST', body});
       if (!result?.id || !result?.tracking_key) throw new Error('Missing receipt');
+      void draftRequest('delete', draftKey).catch(() => {});
+      setDraftStatus('');
       setReceipt({id: result.id, tracking_key: result.tracking_key, analysis: result.analysis, evidence: result.evidence});
       setEvidence(null);
       setForm(emptyForm);
@@ -487,6 +533,13 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       <Info size={16} aria-hidden="true"/><span><strong>{report.guestLabel}.</strong> {report.guestInfo}</span>
     </p>}
     <form className="citizen-form" onSubmit={submit}>
+      {!isPreview && <div className="citizen-receipt-links">
+        <button type="button" className="citizen-text-button" disabled={busy || checkingSession} onClick={() => manageDraft('put')}>{draftWords.save}</button>
+        <button type="button" className="citizen-text-button" disabled={busy || checkingSession} onClick={() => manageDraft('get')}>{draftWords.load}</button>
+        <button type="button" className="citizen-text-button" disabled={busy || checkingSession} onClick={() => manageDraft('delete')}>{draftWords.remove}</button>
+      </div>}
+      {!isPreview && <small>{draftWords.help}</small>}
+      {draftStatus && <small role="status">{draftWords[draftStatus]}</small>}
       <div className="citizen-form-row">
         <label>{t.title}
           <input name="title" value={form.title} onChange={change} placeholder={t.titlePlaceholder} minLength={5} maxLength={120} required disabled={busy}/>
@@ -663,6 +716,10 @@ function CitizenProfile({t, language, session, onSignOut, onExpired}) {
     updates: 'সাম্প্রতিক হালনাগাদ', reply: 'পর্যালোচনা দলের উত্তর', noUpdates: 'নতুন কোনো হালনাগাদ নেই।',
   } : {updates: 'Recent updates', reply: 'Reply from the review team', noUpdates: 'No updates yet.'};
 
+  const updateLabels = language === 'bn'
+    ? {assigned: 'কর্মকর্তাকে বরাদ্দ দেওয়া হয়েছে', information_requested: 'আরও তথ্য চাওয়া হয়েছে'}
+    : {assigned: 'Assigned to an officer', information_requested: 'More information requested'};
+
   useEffect(() => {
     const controller = new AbortController();
     let running = false;
@@ -739,10 +796,10 @@ function CitizenProfile({t, language, session, onSignOut, onExpired}) {
     {!error && items !== null && <section className="citizen-profile-complaints">
       <h2>{words.updates}</h2>
       {updates.length ? <ul className="citizen-profile-list" aria-live="polite">
-        {updates.slice(0, 5).map(entry => <li key={entry.kind + entry.id}>
+        {updates.map(entry => <li key={entry.kind + entry.id}>
           <div><button type="button" className="ticket-list-button"
             onClick={() => setActiveTicket(entry.ticket_id)}>{entry.title}</button>
-            <small>{entry.kind === 'reply' ? words.reply : t.status[entry.kind]}</small></div>
+            <small>{entry.kind === 'reply' ? words.reply : updateLabels[entry.kind] || t.status[entry.kind]}</small></div>
           <time dateTime={entry.created_at}>{dateFormat.format(new Date(entry.created_at))}</time>
         </li>)}
       </ul> : <p>{words.noUpdates}</p>}

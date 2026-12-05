@@ -2,6 +2,7 @@ import json
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
@@ -9,7 +10,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, select
 
 from ..db import get_db
-from ..models import Audit, Complaint, ComplaintIntake, TicketAssignment, TicketEvent, TicketEvidence, TicketMessage, TicketNotice, TicketVideoEvidence, User
+from ..models import Audit, CitizenUpdate, Complaint, ComplaintIntake, ResolutionFeedback, TicketAssignment, TicketEvent, TicketEvidence, TicketMessage, TicketNotice, TicketVideoEvidence, User
 from ..privacy import redact_contact
 from ..schemas import ContactAccessInput, FollowupInput
 from ..security import get_session, throttle
@@ -20,6 +21,20 @@ from ..services.notifications import queue_assignment_notices
 
 router = APIRouter(prefix="/api/tickets")
 EVIDENCE_MODELS = (TicketEvidence, TicketVideoEvidence)
+
+
+class InformationRequest(FollowupInput):
+    kind: Literal["reply", "information_requested"] = "reply"
+
+
+class FeedbackInput(BaseModel):
+    resolved: bool
+
+
+def resolution_event(db, complaint_id):
+    return db.scalar(select(TicketEvent.id).where(
+        TicketEvent.complaint_id == complaint_id, TicketEvent.status == "Resolved",
+    ).order_by(TicketEvent.id.desc()).limit(1))
 
 
 class AssignmentInput(BaseModel):
@@ -106,6 +121,11 @@ def ticket(complaint_id: uuid.UUID, request: Request, db=Depends(get_db)):
         result["workflow"] = workflow_view(assignment, item, user, db)
     if not events or events[-1].created_at > item.created_at:
         result["history"].insert(0, {"id": 0, "status": "Submitted", "created_at": utc(item.created_at)})
+    if item.status == "Resolved":
+        event_id = resolution_event(db, item.id)
+        feedback = db.get(ResolutionFeedback, event_id) if event_id is not None else None
+        result["feedback"] = {"available": event_id is not None,
+                              "resolved": feedback.resolved if feedback else None}
     if user.role == "admin":
         result.update({
             "intake": masked_contact(db.get(ComplaintIntake, item.id)),
@@ -165,9 +185,12 @@ def assign_ticket(complaint_id: uuid.UUID, payload: AssignmentInput, request: Re
     if assignment is None:
         assignment = TicketAssignment(complaint_id=item.id)
         db.add(assignment)
+    assignment.responded_at = assignment.escalated_at = None
     assignment.ward, assignment.department, assignment.officer_id = ward, department, officer.id
     assignment.response_due_at = payload.response_due_at
     queue_assignment_notices(db, assignment)
+    if item.owner_id is not None:
+        db.add(CitizenUpdate(complaint_id=item.id, kind="assigned"))
     audit_workflow(db, item, user, "ticket_assigned")
     db.commit()
     return workflow_view(assignment, item, user, db)
@@ -248,8 +271,27 @@ def reopen_ticket(complaint_id: uuid.UUID, payload: FollowupInput, request: Requ
     return {"status": item.status}
 
 
+@router.post("/{complaint_id}/feedback")
+def record_feedback(complaint_id: uuid.UUID, payload: FeedbackInput, request: Request, db=Depends(get_db)):
+    item, user = ticket_access(complaint_id, request, db, lock=True)
+    if user.role != "citizen" or item.owner_id != user.id:
+        raise HTTPException(403, "Only the registered ticket owner can give feedback")
+    throttle(request, "ticket-feedback", 10, identity=str(user.id))
+    event_id = resolution_event(db, item.id) if item.status == "Resolved" else None
+    if event_id is None:
+        raise HTTPException(409, "Feedback requires a recorded resolution")
+    feedback = db.get(ResolutionFeedback, event_id)
+    if feedback is None:
+        feedback = ResolutionFeedback(event_id=event_id, resolved=payload.resolved)
+        db.add(feedback)
+    else:
+        feedback.resolved = payload.resolved
+    db.commit()
+    return {"resolved": feedback.resolved}
+
+
 @router.post("/{complaint_id}/messages", status_code=201)
-def send_message(complaint_id: uuid.UUID, payload: FollowupInput, request: Request, db=Depends(get_db)):
+def send_message(complaint_id: uuid.UUID, payload: InformationRequest, request: Request, db=Depends(get_db)):
     item, user = ticket_access(complaint_id, request, db)
     if item.owner_id is None:
         raise HTTPException(409, "This ticket was submitted without a citizen account")
@@ -257,8 +299,13 @@ def send_message(complaint_id: uuid.UUID, payload: FollowupInput, request: Reque
     message = TicketMessage(complaint_id=item.id, author_id=user.id, author_role=user.role,
                             body=redact_contact(payload.body))
     db.add(message)
+    if payload.kind == "information_requested":
+        if user.role != "admin" or item.status == "Resolved":
+            raise HTTPException(403, "Only staff can request details on an open ticket")
+        db.flush()
+        db.add(CitizenUpdate(complaint_id=item.id, kind=payload.kind, message_id=message.id))
     if user.role == "admin":
-        db.add(Audit(actor_id=user.id, complaint_id=item.id, action='{"event":"ticket_reply"}'))
+        audit_workflow(db, item, user, "ticket_reply" if payload.kind == "reply" else payload.kind)
     db.commit()
     return message_json(message)
 

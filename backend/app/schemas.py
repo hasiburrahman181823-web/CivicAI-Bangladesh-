@@ -104,6 +104,7 @@ class ComplaintInput(BaseModel):
 class ReviewInput(BaseModel):
     status: Literal['Submitted', 'Under review', 'In progress', 'Resolved']
     priority: Literal['Low', 'Medium', 'High', 'Critical']
+    category: Literal['Water', 'Electricity', 'Road', 'Waste', 'Health', 'Food', 'Gas', 'Safety', 'Other'] | None = None
     note: str = Field(min_length=5, max_length=500)
     duplicate_of: str | None = None
 

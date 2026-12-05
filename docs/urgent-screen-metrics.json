@@ -1,0 +1,87 @@
+{
+  "reference": "Published BanglaPSG March High severity labels",
+  "limit": "Previously screened text overlap with the July corpus; no verified incident IDs, independent workflow urgency labels or human timing observations",
+  "split": {
+    "seed": 42,
+    "validation_fraction": 0.5,
+    "stratified_on": "publisher High severity"
+  },
+  "candidate": {
+    "threshold": 0.15061696913745093,
+    "validation_recall_target": 0.93,
+    "test_target": 0.9,
+    "heldout_target_met": false
+  },
+  "results": {
+    "validation": {
+      "priority_only": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 0,
+        "urgent_missed": 74,
+        "false_urgent": 0,
+        "recall": 0.0,
+        "precision": null,
+        "false_positive_rate": 0.0,
+        "referred": 0
+      },
+      "current_screen": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 50,
+        "urgent_missed": 24,
+        "false_urgent": 13,
+        "recall": 0.6756756756756757,
+        "precision": 0.7936507936507936,
+        "false_positive_rate": 0.06565656565656566,
+        "referred": 63
+      },
+      "expanded_screen": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 69,
+        "urgent_missed": 5,
+        "false_urgent": 74,
+        "recall": 0.9324324324324325,
+        "precision": 0.4825174825174825,
+        "false_positive_rate": 0.37373737373737376,
+        "referred": 143
+      }
+    },
+    "heldout": {
+      "priority_only": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 0,
+        "urgent_missed": 74,
+        "false_urgent": 0,
+        "recall": 0.0,
+        "precision": null,
+        "false_positive_rate": 0.0,
+        "referred": 0
+      },
+      "current_screen": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 35,
+        "urgent_missed": 39,
+        "false_urgent": 18,
+        "recall": 0.47297297297297297,
+        "precision": 0.660377358490566,
+        "false_positive_rate": 0.09090909090909091,
+        "referred": 53
+      },
+      "expanded_screen": {
+        "cases": 272,
+        "urgent": 74,
+        "urgent_detected": 63,
+        "urgent_missed": 11,
+        "false_urgent": 96,
+        "recall": 0.8513513513513513,
+        "precision": 0.39622641509433965,
+        "false_positive_rate": 0.48484848484848486,
+        "referred": 159
+      }
+    }
+  }
+}

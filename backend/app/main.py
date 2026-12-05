@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import ALLOWED_HOSTS, CORS_ORIGINS, PRODUCTION
 from .db import Base, engine, get_db
-from .models import AdminExportAudit, Audit, CitizenContact, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User
+from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User
 from .schemas import Credentials, Registration, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
 from .ml.embeddings import load_encoder
@@ -28,6 +28,7 @@ from .ml.intake import assess, load_intake_model
 from .routers.media import router as media_router
 from .routers.recovery import router as recovery_router
 from .routers.tickets import router as ticket_router
+from .routers.operations import router as operations_router
 from .services.intake import masked_contact, seal_intake, vault
 from .services.evidence import evidence_json, evidence_record, prepare_evidence
 from .services.notifications import enabled as ticket_notices_enabled, run_notifications, stop_notifications
@@ -73,6 +74,7 @@ app.add_middleware(RequestProtection)
 app.include_router(media_router)
 app.include_router(recovery_router)
 app.include_router(ticket_router)
+app.include_router(operations_router)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, error):
@@ -229,9 +231,15 @@ def my_updates(request: Request, user=Depends(current_user), db=Depends(get_db))
     replies = (
         select(TicketMessage.id, Complaint.id, Complaint.title, TicketMessage.created_at, literal("reply"))
         .join(Complaint, Complaint.id == TicketMessage.complaint_id)
-        .where(Complaint.owner_id == user.id, TicketMessage.author_role == "admin")
+        .where(Complaint.owner_id == user.id, TicketMessage.author_role == "admin",
+               ~select(CitizenUpdate.id).where(CitizenUpdate.message_id == TicketMessage.id).exists())
     )
-    stream = union_all(status_updates, replies).subquery()
+    workflow = (
+        select(CitizenUpdate.id, Complaint.id, Complaint.title, CitizenUpdate.created_at, CitizenUpdate.kind)
+        .join(Complaint, Complaint.id == CitizenUpdate.complaint_id)
+        .where(Complaint.owner_id == user.id)
+    )
+    stream = union_all(status_updates, replies, workflow).subquery()
     return [
         {**row, "created_at": (row["created_at"].replace(tzinfo=timezone.utc)
                               if row["created_at"].tzinfo is None else row["created_at"])}
@@ -312,7 +320,7 @@ def admin_filters(status: str = Query(default="", max_length=24),
                   area: str = Query(default="", max_length=120),
                   after: datetime | None = None, before: datetime | None = None,
                   search: str = Query(default="", max_length=120), review_only: bool = False,
-                  overdue: bool = False, urgent_review: bool = False):
+                  overdue: bool = False, urgent_review: bool = False, uncertain: bool = False):
     if any(value is not None and value.tzinfo is None for value in (after, before)):
         raise HTTPException(422, "Filters must include timezone information")
     if after and before and after > before:
@@ -324,9 +332,11 @@ def admin_filters(status: str = Query(default="", max_length=24),
             TicketAssignment.response_due_at <= datetime.now(timezone.utc))
     if status:
         query = query.where(Complaint.status == status)
-    if review_only or urgent_review:
+    if review_only or urgent_review or uncertain:
         query = query.where(Complaint.status != "Resolved",
                             Complaint.analysis["requires_review"].as_boolean().is_not(False))
+    if uncertain:
+        query = query.where(Complaint.analysis["low_confidence"].as_boolean().is_(True))
     if urgent_review:
         query = query.where(or_(Complaint.priority.in_(("High", "Critical")),
                                 Complaint.analysis["severity"].as_string() == "High"))
@@ -399,11 +409,20 @@ def review(complaint_id: str, data: ReviewInput, user=Depends(admin), db=Depends
             raise HTTPException(400, 'Move existing linked reports before linking this incident')
     if item.status != data.status:
         db.add(TicketEvent(complaint_id=item.id, status=data.status))
+    previous = {"category": item.category, "priority": item.priority}
+    proposal = (item.analysis or {}).get("review_proposal") or previous
     for key in ['status', 'priority', 'duplicate_of']:
         setattr(item, key, getattr(data, key))
-    note = redact_contact(data.note)
-    item.analysis = {**item.analysis, 'requires_review': False, 'review_note': note}
-    db.add(Audit(actor_id=user.id, complaint_id=item.id, action=data.model_copy(update={'note':note}).model_dump_json()))
+    item.category = data.category or item.category
+    decision = {"category": item.category, "priority": item.priority}
+    note = redact_contact(data.note.strip())
+    if len(note) < 5:
+        raise HTTPException(422, 'Explain your review decision')
+    item.analysis = {**item.analysis, 'requires_review': False, 'review_note': note,
+                     'review_proposal': proposal, 'review_decision': decision}
+    audit_entry = {**data.model_dump(exclude={'note'}), 'note': note, 'proposal': proposal,
+                   'previous': previous, 'decision': decision}
+    db.add(Audit(actor_id=user.id, complaint_id=item.id, action=json.dumps(audit_entry)))
     db.commit()
     return {**serialize(item), "intake": masked_contact(db.get(ComplaintIntake, item.id))}
 

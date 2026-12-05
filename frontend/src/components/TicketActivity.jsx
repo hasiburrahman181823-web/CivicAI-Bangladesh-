@@ -137,13 +137,28 @@ function TicketWorkflow({item, path, admin, language, datetime, refresh}) {
       const local = String(form.get('response_due_at'));
       form.set('response_due_at', new Date(local + ':00+06:00').toISOString());
       body = JSON.stringify(Object.fromEntries(form));
-    } else if (kind === 'resolution') body = form;
+    } else if (kind === 'information') body = JSON.stringify({body: form.get('body'), kind: 'information_requested'});
+    else if (kind === 'resolution') body = form;
     else if (kind === 'reopen') body = JSON.stringify({body: form.get('body')});
     setBusy(true);
     setFailed(false);
     try {
-      await request(path + '/' + kind, {method: 'POST', body});
+      await request(path + '/' + (kind === 'information' ? 'messages' : kind), {method: 'POST', body});
       setAction('');
+      refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitFeedback(value) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await request(path + '/feedback', {method: 'POST', body: JSON.stringify({resolved: value})});
+      if (!value) setAction('reopen');
       refresh();
     } catch {
       setFailed(true);
@@ -178,6 +193,7 @@ function TicketWorkflow({item, path, admin, language, datetime, refresh}) {
     </dl>}
     {admin && !resolved && <div>
       <button type="button" className="ticket-button" onClick={() => setAction('assignment')}>{w ? tr('Reassign', 'পুনরায় বরাদ্দ') : tr('Assign ticket', 'টিকিট বরাদ্দ')}</button>
+      {item.can_reply && <button type="button" className="ticket-button" onClick={() => setAction('information')}>{tr('Request more information', 'আরও তথ্য চান')}</button>}
       {w && <button type="button" className="ticket-button" onClick={() => setAction('resolution')}>{tr('Resolve with proof', 'প্রমাণসহ সমাধান')}</button>}
     </div>}
     {admin && w && !resolved && !w.responded_at && <form onSubmit={event => submit(event, 'response')}>
@@ -186,6 +202,15 @@ function TicketWorkflow({item, path, admin, language, datetime, refresh}) {
     {admin && w?.overdue && !w.escalated_at && <form onSubmit={event => submit(event, 'escalation')}>
       <button className="ticket-button" disabled={busy}>{tr('Escalate overdue ticket', 'সময় পেরোনো টিকিট ঊর্ধ্বতন পর্যালোচনায় পাঠান')}</button>
     </form>}
+    {resolved && item.feedback?.available && <div>
+      <p>{tr('Was the problem resolved?', 'সমস্যাটি কি সমাধান হয়েছে?')}
+        {item.feedback.resolved !== null && <> { item.feedback.resolved ? tr('Yes', 'হ্যাঁ') : tr('No', 'না') }</>}
+      </p>
+      {!admin && <div>
+        <button type="button" className="ticket-button" disabled={busy} onClick={() => submitFeedback(true)}>{tr('Yes', 'হ্যাঁ')}</button>
+        <button type="button" className="ticket-button" disabled={busy} onClick={() => submitFeedback(false)}>{tr('No, still unresolved', 'না, এখনো সমাধান হয়নি')}</button>
+      </div>}
+    </div>}
     {!admin && resolved && <button type="button" className="ticket-button" onClick={() => setAction('reopen')}>{tr('Reopen ticket', 'টিকিট পুনরায় খুলুন')}</button>}
     {action && <form key={action} className="ticket-form" onSubmit={event => submit(event, action)}>
       {action === 'assignment' && <>
@@ -198,6 +223,7 @@ function TicketWorkflow({item, path, admin, language, datetime, refresh}) {
         <label>{tr('Resolution note', 'সমাধানের বিবরণ')}<textarea name="note" required minLength={10} maxLength={500}/></label>
         <label>{tr('Photo of resolution (up to 2 MB)', 'সমাধানের ছবি (সর্বোচ্চ ২ MB)')}<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required/></label>
       </>}
+      {action === 'information' && <label>{tr('What information is needed?', 'কোন তথ্য প্রয়োজন?')}<textarea name="body" required minLength={2} maxLength={1000}/></label>}
       {action === 'reopen' && <label>{tr('Why is further work needed?', 'কেন আরও কাজ দরকার?')}<textarea name="body" required minLength={2} maxLength={1000}/></label>}
       <button className="ticket-button" disabled={busy}>{tr('Save', 'সেভ করুন')}</button>
     </form>}

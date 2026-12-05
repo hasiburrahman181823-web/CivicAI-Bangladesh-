@@ -77,12 +77,24 @@ def test_assignment_deadline_resolution_proof_and_owner_reopen():
         assert citizen.post(path + "/assignment", json=assignment).status_code == 403
         assert admin.post(path + "/assignment", json=assignment).status_code == 200
         assert "officer_email" not in citizen.get(path).json()["workflow"]
+        assert admin.post(path + "/assignment", json=assignment).status_code == 200
+        request_more = {"body": "Please send the location of the leak", "kind": "information_requested"}
+        assert citizen.post(path + "/messages", json=request_more).status_code == 403
+        assert admin.post(path + "/messages", json=request_more).status_code == 201
+        kinds = [row["kind"] for row in citizen.get("/api/auth/me/updates").json()
+                 if row["ticket_id"] == ticket_id]
+        assert sorted(kinds) == ["assigned", "information_requested"]
+        assert citizen.get("/api/admin/wards").status_code == 403
+        assert citizen.get("/api/public/wards").json()["wards"] == []
         assert admin.post(path + "/escalation").status_code == 409
         with SessionLocal() as db:
             db.get(TicketAssignment, ticket_id).response_due_at = datetime.now(timezone.utc) - timedelta(minutes=1)
             db.commit()
         overdue = admin.get("/api/admin/complaints?overdue=true").json()
         assert ticket_id in {item["id"] for item in overdue}
+        report = admin.get("/api/admin/wards").json()
+        ward = next(row for row in report["wards"] if row["ward"] == "10")
+        assert ward["overdue"] >= 1 and ward["first_response_hours"] is not None
         assert admin.post(path + "/escalation").json()["escalated_at"] is not None
         assert admin.post(path + "/response").json()["responded_at"] is not None
         response = admin.patch(f"/api/admin/complaints/{ticket_id}",
@@ -95,6 +107,9 @@ def test_assignment_deadline_resolution_proof_and_owner_reopen():
         assert resolution.status_code == 200, resolution.text
         proof_id = resolution.json()["resolution_photo_id"]
         assert citizen.get(path + "/evidence/" + proof_id).status_code == 200
+        assert admin.post(path + "/feedback", json={"resolved": False}).status_code == 403
+        assert citizen.post(path + "/feedback", json={"resolved": False}).json() == {"resolved": False}
+        assert citizen.get(path).json()["feedback"]["resolved"] is False
         assert admin.post(path + "/reopen", json={"body": "Pipe still leaking"}).status_code == 403
         assert citizen.post(path + "/reopen", json={"body": "Pipe still leaking"}).json()["status"] == "Under review"
         assert citizen.post(path + "/reopen", json={"body": "Pipe still leaking"}).status_code == 409
@@ -646,3 +661,60 @@ def test_previously_enrolled_admin_can_sign_in_with_existing_password():
         assert client.get('/api/admin/complaints').status_code == 200
         assert client.post('/api/auth/logout').status_code==200
         assert client.get('/api/admin/complaints').status_code == 401
+
+
+def test_unverified_ai_queue_and_audited_category_override():
+    limits.clear()
+    staff = {"email": "category-review@example.org", "password": "test-category-review-password"}
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
+            db.commit()
+        created = client.post("/api/complaints", json=payload(title="Uncertainty override fixture")).json()
+        query = "/api/admin/complaints?uncertain=true&search=Uncertainty%20override"
+        assert client.post("/api/auth/admin/login", json=staff).status_code == 200
+        assert [row["id"] for row in client.get(query).json()] == [created["id"]]
+        reviewed = client.patch("/api/admin/complaints/" + created["id"], json={
+            "status": "Under review", "priority": "High", "category": "Road", "note": "Verified a roadway obstruction",
+        }).json()
+        assert reviewed["category"] == "Road"
+        assert reviewed["analysis"]["review_proposal"]["category"] == created["category"]
+        assert reviewed["analysis"]["review_decision"] == {"category": "Road", "priority": "High"}
+        assert client.get(query).json() == []
+
+
+def test_pilot_hides_ai_and_reference_from_manual_reviewer(monkeypatch, tmp_path):
+    limits.clear()
+    a = {"email": "pilot-review-a@example.org", "password": "test-pilot-review-a-password"}
+    b = {"email": "pilot-review-b@example.org", "password": "test-pilot-review-b-password"}
+    supervisor = {"email": "pilot-supervisor@example.org", "password": "test-pilot-supervisor-password"}
+    monkeypatch.setenv("CIVICAI_PILOT_DIR", str(tmp_path))
+    monkeypatch.setenv("CIVICAI_PILOT_REVIEWER_A", a["email"])
+    monkeypatch.setenv("CIVICAI_PILOT_REVIEWER_B", b["email"])
+    (tmp_path / "cases.json").write_text(json.dumps({"cases": [{
+        "id": "case-one", "text": "A pipe is broken", "language": "English",
+        "arms": {"A": "manual", "B": "assisted"}, "suggestion": {"category": "Water", "priority": "High"},
+    }]}), encoding="utf-8")
+    (tmp_path / "references.csv").write_text(
+        "case_id,gold_category,gold_priority,reviewer_a,reviewer_b,review_ref\n"
+        "case-one,Water,High,Ground1,Ground2,checked\n", encoding="utf-8",
+    )
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            for staff in (a, b, supervisor):
+                db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
+            db.commit()
+        root = "/api/admin/pilot"
+        assert client.get(root).status_code == 401
+        for staff, assisted in ((a, False), (b, True)):
+            assert client.post("/api/auth/admin/login", json=staff).status_code == 200
+            decision = {"case_id": "case-one", "category": "Water", "priority": "High" if assisted else "Low"}
+            assert client.post(root + "/decision", json=decision).status_code == 409
+            case = client.post(root + "/start").json()["case"]
+            assert ("suggestion" in case) == assisted and "gold_priority" not in case
+            assert client.post(root + "/decision", json=decision).json() == {"completed": 1}
+        assert client.post("/api/auth/admin/login", json=supervisor).status_code == 200
+        assert client.post(root + "/start").status_code == 403
+        summary = client.get(root).json()["results"]["all"]
+        assert summary["manual"]["urgent_missed"] == 1
+        assert summary["assisted"]["urgent_missed"] == 0

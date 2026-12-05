@@ -1,0 +1,26 @@
+.civic-operations {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+.civic-operations > button {
+  justify-self: start;
+}
+.operations-table {
+  overflow-x: auto;
+}
+.operations-table table {
+  width: 100%;
+  min-width: 31rem;
+  border-collapse: collapse;
+}
+.operations-table td,
+.operations-table th {
+  padding: .7rem;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+}
+.pilot-case {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
