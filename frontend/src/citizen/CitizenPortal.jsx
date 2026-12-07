@@ -840,6 +840,7 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
   const [detail, setDetail] = useState(null);
   const [created, setCreated] = useState(false);
   const [pending, setPending] = useState(null);
+  const [resent, setResent] = useState(false);
   const heading = admin ? t.auth.adminSignIn : pending ? t.auth.verifyEmail : register ? t.auth.register : t.auth.signIn;
 
   async function submit(event) {
@@ -883,7 +884,28 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
     }
   }
 
+  async function resend() {
+    setBusy(true);
+    setDetail(null);
+    setResent(false);
+    try {
+      const verification = await request('/auth/resend-verification', {
+        method: 'POST',
+        body: JSON.stringify({email: pending.email, challenge: pending.challenge}),
+      });
+      setPending(verification);
+      setResent(true);
+    } catch (problem) {
+      setDetail(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function message() {
+    if (pending && detail.status === 410) return t.auth.verificationRestart;
+    if (pending && detail.status === 429) return t.auth.verificationWait;
+    if (register && !pending && detail.status === 409) return t.auth.registrationConflict;
     if (detail.message === 'Preview requires an example.org address') return t.auth.previewEmailHelp;
     if (pending && [400, 422].includes(detail.status)) return t.auth.invalidCode;
     if (pending && detail.status === 409) return t.auth.identifierInUse;
@@ -895,9 +917,11 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
 
   return <>
     {!admin && <h2 id="citizen-account-heading">{heading}</h2>}
-    <form key={pending ? 'verification' : register ? 'register' : 'login'} className="citizen-form" onSubmit={submit}>
+    <form key={pending?.challenge ?? (register ? 'register' : 'login')} className="citizen-form" onSubmit={submit}>
       {pending ? <>
         <p>{t.auth.codeSent} <strong>{pending.email}</strong></p>
+        <p>{t.auth.deliveryHelp}</p>
+        {resent && <p role="status">{t.auth.codeResent}</p>}
         <label>{t.auth.emailCode}
           <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9০-৯]{6}" required maxLength={6} disabled={busy}/>
         </label>
@@ -927,15 +951,19 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
       </button>
     </form>
     {!admin && <div className="citizen-account-actions">
+      {pending && <button type="button" className="citizen-text-button" disabled={busy} onClick={resend}>
+        {t.auth.resendCode}
+      </button>}
       <button type="button" className="citizen-text-button" disabled={busy} onClick={() => {
         if (pending) setPending(null);
         else setRegister(!register);
+        setResent(false);
         setDetail(null);
         setCreated(false);
       }}>
         {pending ? t.auth.verificationBack : register ? t.auth.signIn : t.auth.register}
       </button>
-      {!register && !pending && forgot}
+      {(!register || detail?.status === 409) && !pending && forgot}
     </div>}
   </>;
 }

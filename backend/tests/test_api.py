@@ -778,6 +778,37 @@ def test_verified_citizen_registration_and_mobile_login(monkeypatch):
         assert client.post("/api/auth/login", json={"email": email, "password": password}).json()["email"] == email
 
 
+def test_verification_resend_replaces_challenge_and_existing_signup_does_not_claim_delivery(monkeypatch):
+    limits.clear()
+    outbox = []
+    verification_email(monkeypatch, outbox)
+    details = {"email": "resend-test@example.org", "mobile": "01800987231",
+               "password": "test-resend-verification-password", "name": "Resend Test"}
+    with TestClient(app) as client:
+        first = client.post("/api/auth/register", json=details)
+        assert first.status_code == 200
+        pending = first.json()
+        assert len(outbox) == 1
+        body = {"email": pending["email"], "challenge": pending["challenge"]}
+        path = "/api/auth/resend-verification"
+        assert client.post(path, json={**body, "challenge": "A" * 43}).status_code == 410
+        assert client.post(path, json=body).status_code == 429
+        with SessionLocal() as db:
+            grant = db.get(citizen_identity.CitizenEmailChallenge, pending["email"])
+            grant.expires_at -= citizen_identity.RESEND_DELAY
+            db.commit()
+        second = client.post(path, json=body)
+        assert second.status_code == 200
+        assert second.json()["challenge"] != pending["challenge"]
+        assert len(outbox) == 2
+        assert confirm_email(client, pending, outbox[0][1]).status_code == 400
+        assert confirm_email(client, second.json(), outbox[1][1]).status_code == 200
+        conflict = client.post("/api/auth/register", json=details)
+        assert conflict.status_code == 409
+        assert "challenge" not in conflict.json()
+        assert len(outbox) == 2
+
+
 def test_unavailable_signup_mail_does_not_create_an_account(monkeypatch):
     limits.clear()
     monkeypatch.setattr(citizen_identity, "mail_settings", lambda: None)

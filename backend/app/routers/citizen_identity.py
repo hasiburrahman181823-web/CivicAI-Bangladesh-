@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -19,12 +20,17 @@ from ..services.intake import configured_key, vault
 from .recovery import deliver_email, mail_settings, utc
 
 router = APIRouter(prefix="/api/auth")
+logger = logging.getLogger(__name__)
 LIFETIME = timedelta(minutes=10)
+RESEND_DELAY = timedelta(seconds=45)
 INVALID_CODE = "Invalid or expired verification code"
 
 
-class EmailConfirmation(AccountEmail):
+class VerificationChallenge(AccountEmail):
     challenge: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class EmailConfirmation(VerificationChallenge):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
@@ -39,26 +45,34 @@ def otp_digest(challenge, code):
 
 
 def start_verification(db, request, email, password_hash, *, name=None, mobile=None, user_id=None):
+    now = datetime.now(timezone.utc)
+    db.execute(delete(CitizenEmailChallenge).where(CitizenEmailChallenge.expires_at <= now))
+    grant = db.get(CitizenEmailChallenge, email, with_for_update=True) or CitizenEmailChallenge(email=email)
+    check_resend_delay(grant, now)
+    grant.password_hash = password_hash
+    grant.name = name
+    grant.sealed_mobile = vault.encrypt(mobile.encode()) if mobile else None
+    grant.user_id = user_id
+    return send_verification(db, request, grant, now)
+
+
+def check_resend_delay(grant, now):
+    if grant.expires_at and utc(grant.expires_at) > now + LIFETIME - RESEND_DELAY:
+        raise HTTPException(429, "Wait before requesting another verification code")
+
+
+def send_verification(db, request, grant, now):
+    email = grant.email
     throttle(request, "verify-email-send", 3)
     throttle(request, "verify-email-send-address", 2, identity=email)
     settings = mail_settings()
     if settings is None:
         raise HTTPException(503, "Email verification is temporarily unavailable")
 
-    now = datetime.now(timezone.utc)
     challenge = secrets.token_urlsafe(32)
     code = f"{secrets.randbelow(1_000_000):06d}"
-    db.execute(delete(CitizenEmailChallenge).where(CitizenEmailChallenge.expires_at <= now))
-    previous = db.get(CitizenEmailChallenge, email, with_for_update=True)
-    if previous and utc(previous.expires_at) > now + LIFETIME - timedelta(seconds=45):
-        raise HTTPException(429, "Wait before requesting another verification code")
-    grant = previous or CitizenEmailChallenge(email=email)
     grant.challenge = challenge
     grant.digest = otp_digest(challenge, code)
-    grant.password_hash = password_hash
-    grant.name = name
-    grant.sealed_mobile = vault.encrypt(mobile.encode()) if mobile else None
-    grant.user_id = user_id
     grant.expires_at, grant.attempts = now + LIFETIME, 0
     db.add(grant)
     try:
@@ -70,8 +84,10 @@ def start_verification(db, request, email, password_hash, *, name=None, mobile=N
     except IntegrityError:
         db.rollback()
         raise HTTPException(429, "Wait before requesting another verification code") from None
-    except httpx.HTTPError:
+    except httpx.HTTPError as error:
         db.rollback()
+        status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else type(error).__name__
+        logger.warning("Verification email failed through %s (%s)", settings[0], status)
         raise HTTPException(503, "Email verification is temporarily unavailable") from None
     return {"verification_required": True, "email": email, "challenge": challenge}
 
@@ -81,9 +97,21 @@ def register(data: Registration, request: Request, db=Depends(get_db)):
     throttle(request, "register", 3)
     existing = db.scalar(select(User.id).where(User.email == data.email))
     if existing is not None:
-        return {"verification_required": True, "email": data.email, "challenge": secrets.token_urlsafe(32)}
+        raise HTTPException(409, "Registration could not be started. Sign in or reset your password.")
     password_hash = guarded_password_operation(hasher.hash, data.password)
     return start_verification(db, request, data.email, password_hash, name=data.name, mobile=data.mobile)
+
+
+@router.post("/resend-verification")
+def resend_verification(data: VerificationChallenge, request: Request, db=Depends(get_db)):
+    throttle(request, "verify-email-resend", 4)
+    now = datetime.now(timezone.utc)
+    grant = db.get(CitizenEmailChallenge, data.email, with_for_update=True)
+    if (grant is None or not hmac.compare_digest(grant.challenge, data.challenge)
+            or utc(grant.expires_at) <= now):
+        raise HTTPException(410, "Start email verification again")
+    check_resend_delay(grant, now)
+    return send_verification(db, request, grant, now)
 
 
 @router.post("/verify-email")
