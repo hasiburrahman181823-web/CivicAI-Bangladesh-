@@ -18,12 +18,15 @@ import './portal.css';
 const Workspace = lazy(() => import('../Workspace'));
 const launchYear = 2026;
 const issueIcons = [Construction, Droplets, Trash2, Zap];
+const issueCategories = ['Road', 'Water', 'Waste', 'Electricity'];
 const languages = ['Bangla', 'English', 'Banglish'];
-const emptyForm = {title: '', area: '', text: '', time: '', language: '', latitude: '', longitude: '', mobile: ''};
+const emptyForm = {title: '', area: '', text: '', category: '', time: '', language: '', latitude: '', longitude: '', mobile: ''};
 const isPreview = import.meta.env.VITE_UI_PREVIEW === '1';
+const hasLocalEmailPreview = Boolean(document.querySelector('meta[name="civicai-preview-inbox"]'));
 const mobileFormat = /^(?:\+?88)?01[3-9][0-9]{8}$/;
 
 function errorCopy(t, problem, context) {
+  if (problem.message === 'Describe an issue in a supported complaint category') return t.outsideCategory;
   if (problem.status === 429) return t.rateLimited;
   if (!problem.status || problem.status >= 500 || problem.status < 400) return t.serviceUnavailable;
   if (context === 'track') return t.trackMissing;
@@ -407,7 +410,7 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
     const {name, value} = event.target;
     setForm(current => ({...current, [name]: value}));
     setError(null);
-    if (name === 'text' || name === 'language') {
+    if (name === 'text' || name === 'language' || name === 'category') {
       setSuggestion(null);
       setSuggestionError(null);
     }
@@ -428,11 +431,12 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
     try {
       setSuggestion(await request('/analyze', {
         method: 'POST',
-        body: JSON.stringify({text, language: complaintLanguage}),
+        body: JSON.stringify({text, language: complaintLanguage, category: form.category || null}),
         signal: controller.signal,
       }));
     } catch (problem) {
-      setSuggestionError(problem.status === 429 ? 'rateLimited' : 'suggestionUnavailable');
+      setSuggestionError(problem.message === 'Describe an issue in a supported complaint category'
+        ? 'outsideCategory' : problem.status === 429 ? 'rateLimited' : 'suggestionUnavailable');
     } finally {
       clearTimeout(timeout);
       setAction(null);
@@ -469,7 +473,7 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
     try {
       const complaint = JSON.stringify({
         title: title.trim(), area: area.trim(), text: text.trim(),
-        occurred_at: date.toISOString(), language: complaintLanguage,
+        occurred_at: date.toISOString(), language: complaintLanguage, category: form.category,
         latitude: latitude === '' ? null : Number(latitude),
         longitude: longitude === '' ? null : Number(longitude),
         ...(validMobile ? {mobile: nationalMobile} : {}),
@@ -551,6 +555,12 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
         </label>
       </div>
       <div className="citizen-description">
+        <label>{t.complaintCategory}
+          <select name="category" value={form.category} onChange={change} disabled={busy} required>
+            <option value="">{t.chooseComplaintCategory}</option>
+            {t.issues.map(([label], index) => <option key={issueCategories[index]} value={issueCategories[index]}>{label}</option>)}
+          </select>
+        </label>
         <label htmlFor="complaint-description">{t.details}</label>
         <div className="citizen-description-box">
           <textarea id="complaint-description" name="text" value={form.text} onChange={change}
@@ -829,31 +839,43 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState(null);
   const [created, setCreated] = useState(false);
-  const heading = admin ? t.auth.adminSignIn : register ? t.auth.register : t.auth.signIn;
+  const [pending, setPending] = useState(null);
+  const heading = admin ? t.auth.adminSignIn : pending ? t.auth.verifyEmail : register ? t.auth.register : t.auth.signIn;
 
   async function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const credentials = {email: String(fields.get('email')).trim(), password: fields.get('password')};
-    if (register) {
-      credentials.name = String(fields.get('name')).trim();
-      credentials.mobile = String(fields.get('mobile')).trim();
-    }
     setBusy(true);
     setDetail(null);
     setCreated(false);
     try {
-      const path = admin ? '/auth/admin/login' : register ? '/auth/register' : '/auth/login';
-      const account = await request(path, {
-        method: 'POST',
-        body: JSON.stringify(credentials),
-      });
-      if (register) {
+      if (pending) {
+        const code = String(fields.get('code')).replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 2534));
+        await request('/auth/verify-email', {
+          method: 'POST',
+          body: JSON.stringify({email: pending.email, challenge: pending.challenge, code}),
+        });
+        setPending(null);
         setRegister(false);
         setCreated(true);
-      } else {
-        onLogin(account);
+        return;
       }
+      const identifier = String(fields.get('identifier')).trim();
+      if (register && hasLocalEmailPreview && !identifier.toLowerCase().endsWith('@example.org')) {
+        setDetail({message: 'Preview requires an example.org address'});
+        return;
+      }
+      const credentials = {password: fields.get('password')};
+      if (admin || register || identifier.includes('@')) credentials.email = identifier;
+      else credentials.mobile = identifier;
+      if (register) {
+        credentials.name = String(fields.get('name')).trim();
+        credentials.mobile = String(fields.get('mobile')).trim();
+      }
+      const path = admin ? '/auth/admin/login' : register ? '/auth/register' : '/auth/login';
+      const account = await request(path, {method: 'POST', body: JSON.stringify(credentials)});
+      if (!admin && account.verification_required) setPending(account);
+      else onLogin(account);
     } catch (problem) {
       setDetail(problem);
     } finally {
@@ -861,28 +883,59 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
     }
   }
 
+  function message() {
+    if (detail.message === 'Preview requires an example.org address') return t.auth.previewEmailHelp;
+    if (pending && [400, 422].includes(detail.status)) return t.auth.invalidCode;
+    if (pending && detail.status === 409) return t.auth.identifierInUse;
+    if ((pending || register) && detail.status === 503) return t.auth.verificationUnavailable;
+    if (register && detail.status === 422) return t.auth.invalidRegistration;
+    if (!admin && detail.status === 422) return t.auth.invalidCitizenLogin;
+    return errorCopy(t, detail, 'auth');
+  }
+
   return <>
     {!admin && <h2 id="citizen-account-heading">{heading}</h2>}
-    <form className="citizen-form" onSubmit={submit}>
-      {register && <>
-        <label>{t.auth.name}<input name="name" autoComplete="name" required minLength={2} maxLength={100} disabled={busy}/></label>
-        <label>{t.homeReport.mobile}<input name="mobile" type="tel" inputMode="tel" autoComplete="tel"
-          placeholder="01XXXXXXXXX" required maxLength={32} disabled={busy}/></label>
+    <form key={pending ? 'verification' : register ? 'register' : 'login'} className="citizen-form" onSubmit={submit}>
+      {pending ? <>
+        <p>{t.auth.codeSent} <strong>{pending.email}</strong></p>
+        <label>{t.auth.emailCode}
+          <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9০-৯]{6}" required maxLength={6} disabled={busy}/>
+        </label>
+      </> : <>
+        {register && <>
+          <label>{t.auth.name}<input name="name" autoComplete="name" required minLength={2} maxLength={100} disabled={busy}/></label>
+          <label>{t.homeReport.mobile}<input name="mobile" type="tel" inputMode="tel" autoComplete="tel"
+            placeholder="01XXXXXXXXX" required maxLength={32} disabled={busy}/></label>
+        </>}
+        <label>{admin || register ? t.auth.email : t.auth.emailOrMobile}
+          <input name="identifier" type={admin || register ? 'email' : 'text'} autoComplete={register ? 'email' : 'username'}
+            autoCapitalize="none" spellCheck={false} required maxLength={254} disabled={busy}/>
+        </label>
+        <label>{t.auth.password}
+          <input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={10} maxLength={128} required disabled={busy}/>
+          {register && <small>{t.auth.passwordHint}</small>}
+        </label>
       </>}
-      <label>{t.auth.email}<input name="email" type="email" autoComplete="email" required maxLength={254} disabled={busy}/></label>
-      <label>{t.auth.password}
-        <input key={register} name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={10} maxLength={128} required disabled={busy}/>
-        {register && <small>{t.auth.passwordHint}</small>}
-      </label>
-      {created && <p role="status">{t.auth.created}</p>}
-      {detail && <p className="citizen-error" role="alert">{register && detail.status === 422 ? t.auth.invalidRegistration : errorCopy(t, detail, 'auth')}</p>}
-      <button type="submit" className="citizen-button citizen-submit" disabled={busy}>{busy ? t.auth.wait : heading}<ArrowRight size={18} aria-hidden="true"/></button>
+      {hasLocalEmailPreview && (register || pending) && <p>
+        {t.auth.previewEmailHelp}{' '}
+        <a className="citizen-text-button" href="/preview-inbox" target="_blank" rel="noreferrer">{t.auth.previewInbox}</a>
+      </p>}
+      {created && <p role="status">{t.auth.emailVerified}</p>}
+      {detail && <p className="citizen-error" role="alert">{message()}</p>}
+      <button type="submit" className="citizen-button citizen-submit" disabled={busy}>
+        {busy ? t.auth.wait : heading}<ArrowRight size={18} aria-hidden="true"/>
+      </button>
     </form>
     {!admin && <div className="citizen-account-actions">
-      <button type="button" className="citizen-text-button" disabled={busy} onClick={() => {setRegister(!register); setDetail(null); setCreated(false);}}>
-        {register ? t.auth.signIn : t.auth.register}
+      <button type="button" className="citizen-text-button" disabled={busy} onClick={() => {
+        if (pending) setPending(null);
+        else setRegister(!register);
+        setDetail(null);
+        setCreated(false);
+      }}>
+        {pending ? t.auth.verificationBack : register ? t.auth.signIn : t.auth.register}
       </button>
-      {!register && forgot}
+      {!register && !pending && forgot}
     </div>}
   </>;
 }

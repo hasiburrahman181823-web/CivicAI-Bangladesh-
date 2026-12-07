@@ -15,6 +15,17 @@ class AccountEmail(BaseModel):
             raise ValueError('Enter a valid email address')
         return value.lower().strip()
 
+
+def normalize_citizen_email(value):
+    value = value.strip().lower()
+    local, _, domain = value.rpartition('@')
+    if (not re.fullmatch(r"[a-z0-9!#$%&'*+/=?^_{}|~.-]{1,64}", local)
+            or '..' in local or local.startswith('.') or local.endswith('.')
+            or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain)):
+        raise ValueError('Enter a valid email address')
+    return value
+
+
 class Credentials(AccountEmail):
     password: str = Field(min_length=10, max_length=128)
 
@@ -26,9 +37,30 @@ def normalize_mobile(value):
     return "+88" + mobile[-11:]
 
 
+class CitizenCredentials(BaseModel):
+    email: str | None = None
+    mobile: str | None = Field(default=None, max_length=32)
+    password: str = Field(min_length=10, max_length=128)
+
+    @model_validator(mode="after")
+    def clean_identifier(self):
+        if (self.email is None) == (self.mobile is None):
+            raise ValueError("Provide one email address or mobile number")
+        if self.email is not None:
+            self.email = normalize_citizen_email(AccountEmail(email=self.email).email)
+        else:
+            self.mobile = normalize_mobile(self.mobile)
+        return self
+
+
 class Registration(Credentials):
     name: str = Field(min_length=2, max_length=100)
     mobile: str = Field(max_length=32)
+
+    @field_validator("email")
+    @classmethod
+    def clean_citizen_email(cls, value):
+        return normalize_citizen_email(value)
 
     @field_validator("name")
     @classmethod
@@ -110,6 +142,7 @@ class ReviewInput(BaseModel):
 
 
 class ComplaintSuggestion(BaseModel):
+    category: str | None = Field(default=None, max_length=32)
     text: str = Field(min_length=5, max_length=1000)
     language: Literal['Bangla', 'English', 'Banglish'] = 'English'
 
@@ -123,6 +156,7 @@ class ComplaintSuggestion(BaseModel):
 
 
 class ComplaintSubmission(ComplaintInput):
+    category: str | None = Field(default=None, max_length=32)
     mobile: str | None = Field(default=None, max_length=32)
 
     @field_validator("mobile")

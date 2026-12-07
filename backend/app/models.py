@@ -21,6 +21,28 @@ class CitizenContact(Base):
     mobile_last4: Mapped[str] = mapped_column(String(4))
 
 
+class VerifiedCitizenIdentity(Base):
+    __tablename__ = "verified_citizen_identities"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    mobile_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CitizenEmailChallenge(Base):
+    __tablename__ = "citizen_email_challenges"
+
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    challenge: Mapped[str] = mapped_column(String(43))
+    digest: Mapped[str] = mapped_column(String(64))
+    password_hash: Mapped[str] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(String(100))
+    sealed_mobile: Mapped[bytes | None] = mapped_column(LargeBinary)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column(default=0)
+
+
 class EmailResetCode(Base):
     __tablename__ = "email_reset_codes"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)

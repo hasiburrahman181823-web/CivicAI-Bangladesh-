@@ -15,21 +15,23 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, delete, func, or_, literal, union_all, text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import OperationalError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import ALLOWED_HOSTS, CORS_ORIGINS, PRODUCTION
 from .db import Base, engine, get_db
-from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User
-from .schemas import Credentials, Registration, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
+from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User, VerifiedCitizenIdentity
+from .schemas import CitizenCredentials, Credentials, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
+from .services.complaint_scope import UNSUPPORTED_CATEGORY, public_category
 from .ml.embeddings import load_encoder
-from .ml.predict import ARTIFACTS, benchmark_forecast, load_text
+from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
 from .ml.intake import assess, load_intake_model
 from .routers.media import router as media_router
 from .routers.recovery import router as recovery_router
 from .routers.tickets import router as ticket_router
 from .routers.operations import router as operations_router
-from .services.intake import masked_contact, seal_intake, vault
+from .routers.citizen_identity import mobile_digest, router as citizen_identity_router, start_verification
+from .services.intake import masked_contact, seal_intake
 from .services.evidence import evidence_json, evidence_record, prepare_evidence
 from .services.notifications import enabled as ticket_notices_enabled, run_notifications, stop_notifications
 from .privacy import redact_input, redact_contact
@@ -75,6 +77,7 @@ app.include_router(media_router)
 app.include_router(recovery_router)
 app.include_router(ticket_router)
 app.include_router(operations_router)
+app.include_router(citizen_identity_router)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, error):
@@ -139,23 +142,8 @@ def closure_benchmark(category: str, occurred_at: datetime):
         raise HTTPException(404, "Benchmark unavailable for this category")
     return result
 
-@app.post("/api/auth/register")
-def register(data: Registration, request: Request, db=Depends(get_db)):
-    throttle(request, "register", 3)
-    password_hash = guarded_password_operation(hasher.hash, data.password)
-    user = User(email=data.email, password_hash=password_hash)
-    db.add(user)
-    try:
-        db.flush()
-        db.add(CitizenContact(user_id=user.id, name=data.name, sealed_mobile=vault.encrypt(data.mobile.encode()),
-                              mobile_last4=data.mobile[-4:]))
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-    return {"message": "You can sign in with your account details."}
-
 @app.post("/api/auth/login")
-def login(data: Credentials, request: Request, response: Response, db=Depends(get_db)):
+def login(data: CitizenCredentials, request: Request, response: Response, db=Depends(get_db)):
     return authenticate(data, request, response, db, role="citizen")
 
 
@@ -166,8 +154,15 @@ def admin_login(data: Credentials, request: Request, response: Response, db=Depe
 
 def authenticate(data, request, response, db, *, role):
     throttle(request, "login", 5)
-    throttle(request, "login-account", 8, identity=data.email)
-    user = db.scalar(select(User).where(User.email == data.email, User.role == role))
+    identifier = data.email or data.mobile
+    throttle(request, "login-account", 8, identity=identifier)
+    query = select(User).where(User.role == role)
+    if data.email is not None:
+        query = query.where(User.email == data.email)
+    else:
+        query = query.join(VerifiedCitizenIdentity).where(
+            VerifiedCitizenIdentity.mobile_digest == mobile_digest(data.mobile))
+    user = db.scalar(query)
     verified_hash = user.password_hash if user else dummy_hash
     try:
         guarded_password_operation(hasher.verify, verified_hash, data.password)
@@ -179,6 +174,10 @@ def authenticate(data, request, response, db, *, role):
     user = db.get(User, user.id, with_for_update=True, populate_existing=True)
     if not user or user.role != role or user.password_hash != verified_hash:
         raise HTTPException(401, "Invalid email or password")
+    if role == "citizen" and db.get(VerifiedCitizenIdentity, user.id) is None:
+        email, user_id = user.email, user.id
+        db.rollback()
+        return start_verification(db, request, email, verified_hash, user_id=user_id)
     if updated_hash:
         user.password_hash = updated_hash
     issue_session(db, user, response, prior_token=request.cookies.get(COOKIE))
@@ -259,7 +258,25 @@ def logout(request: Request, response: Response, db=Depends(get_db)):
 @app.post('/api/analyze')
 def analysis(data: ComplaintSuggestion, request: Request):
     throttle(request, 'analyze', 10)
-    return analyze(redact_contact(data.text), text_model, data.language)
+    return analyze_public_complaint(redact_contact(data.text), data.language, selected=data.category)
+
+def analyze_public_complaint(text, language, *, selected=None, occurred_at=None):
+    category = public_category(text, selected)
+    if category is None:
+        raise HTTPException(422, UNSUPPORTED_CATEGORY)
+    result = analyze(text, text_model, language)
+    category = public_category(text, selected, result["category"]) or category
+    if result["category"] != category:
+        result["category"] = category
+        result["keywords"] = []
+        result["confidence"] = None
+        result["low_confidence"] = True
+        if result["models"]:
+            result["models"]["category"]["policy_override"] = category
+    if occurred_at is not None:
+        result["forecast"] = predict_forecast(category, occurred_at)
+    return result
+
 
 @app.post('/api/complaints')
 def create(data: ComplaintSubmission, request: Request, db=Depends(get_db)):
@@ -283,13 +300,13 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         raise HTTPException(422, "A Bangladesh mobile number is required for guest complaints")
     if not user:
         throttle(request, "submit-guest-mobile", 3, identity=data.mobile)
-    media = prepare_evidence(file) if file is not None else None
     data = redact_input(data)
+    result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
+    media = prepare_evidence(file) if file is not None else None
     tracking_key = secrets.token_urlsafe(24)
-    result = analyze(data.text, text_model, data.language, data.occurred_at)
     result["assessment"] = assess(data.title, data.text, result["category"], result["priority"])
     item = Complaint(id=str(uuid.uuid4()), tracking_hash=hashlib.sha256(tracking_key.encode()).hexdigest(),
-                     owner_id=user.id if user else None, **data.model_dump(exclude={"mobile"}),
+                     owner_id=user.id if user else None, **data.model_dump(exclude={"mobile", "category"}),
                      category=result["category"], priority=result["priority"], score=result["score"], analysis=result)
     db.add(item)
     db.flush()

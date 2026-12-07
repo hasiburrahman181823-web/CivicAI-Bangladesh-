@@ -1,4 +1,6 @@
 import io
+import itertools
+import re
 import json
 import os
 import tempfile
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import app, limits, hasher
 from backend.app.db import Base, SessionLocal, get_db
 from backend.app.models import CitizenContact, Complaint, ComplaintIntake, EmailResetCode, TicketAssignment, TicketEvent, TicketNotice, User
-from backend.app.routers import recovery, tickets
+from backend.app.routers import citizen_identity, recovery, tickets
 from backend.app.services import notifications
 from backend.app.security import JWT_SECRET, SESSION_AUDIENCE, SESSION_ISSUER
 
@@ -25,11 +27,32 @@ def payload(**changes):
     return {'title': 'Water supply issue', 'text': 'No water near the school for three days', 'area': 'Mirpur 10', 'language': 'English', 'mobile': '01700001234', 'occurred_at': (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat(), **changes}
 
 
-def register_citizen(client, credentials):
-    return client.post("/api/auth/register", json={
-        "name": "Test Citizen", "mobile": "০১৭০০০০১২৩৪", **credentials,
+_test_mobiles = itertools.count(20000000)
+
+
+def verification_email(monkeypatch, outbox):
+    monkeypatch.setattr(citizen_identity, "mail_settings", lambda: ("test", "test", "test@example.org"))
+    monkeypatch.setattr(citizen_identity, "deliver_email", lambda _, email, subject, body: outbox.append(
+        (email, re.search(r"\b[0-9]{6}\b", body).group())
+    ))
+
+
+def confirm_email(client, pending, code):
+    return client.post("/api/auth/verify-email", json={
+        "email": pending["email"], "challenge": pending["challenge"], "code": code,
     })
 
+
+def register_citizen(client, credentials):
+    outbox = []
+    with pytest.MonkeyPatch.context() as patch:
+        verification_email(patch, outbox)
+        response = client.post("/api/auth/register", json={
+            "name": "Test Citizen", "mobile": f"017{next(_test_mobiles)}", **credentials,
+        })
+    if response.status_code != 200:
+        return response
+    return confirm_email(client, response.json(), outbox[-1][1])
 
 def test_urgent_review_filter_includes_high_severity_without_changing_priority():
     limits.clear()
@@ -268,7 +291,7 @@ def test_guest_mobile_encryption_and_audited_contact_access(monkeypatch):
         assert "contact_access" in audit and "complaint_export" in audit and "+8801700001234" not in audit
 
 
-def test_ticket_ownership_evidence_updates_and_legacy_password():
+def test_ticket_ownership_evidence_updates_and_legacy_password(monkeypatch):
     limits.clear()
     owner = {"email": "ticket-owner@example.org", "password": "পুরনো-পাসওয়ার্ড" * 7}
     other = {"email": "ticket-other@example.org", "password": "test-ticket-other-456"}
@@ -278,6 +301,12 @@ def test_ticket_ownership_evidence_updates_and_legacy_password():
             db.add(User(email=owner["email"], password_hash=PasswordHasher().hash(owner["password"])))
             db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
             db.commit()
+        outbox = []
+        verification_email(monkeypatch, outbox)
+        pending = client.post("/api/auth/login", json=owner)
+        assert pending.json()["verification_required"] is True
+        assert client.get("/api/auth/me").status_code == 401
+        assert confirm_email(client, pending.json(), outbox[-1][1]).status_code == 200
         assert client.post("/api/auth/login", json=owner).status_code == 200
         with SessionLocal() as db:
             account = db.scalar(select(User).where(User.email == owner["email"]))
@@ -560,7 +589,7 @@ def test_registration_stores_contact_and_suggestions_need_only_description():
     with TestClient(app) as client:
         assert client.post('/api/auth/register', json=account).status_code == 422
         assert register_citizen(client, {**account, 'mobile': 'not-a-number'}).status_code == 422
-        assert register_citizen(client, account).status_code == 200
+        assert register_citizen(client, {**account, 'mobile': '01700001234'}).status_code == 200
         assert client.post('/api/auth/admin/login', json=account).status_code == 401
         assert client.post('/api/auth/login', json=account).status_code == 200
         assert client.get('/api/auth/me').json() == {
@@ -718,3 +747,80 @@ def test_pilot_hides_ai_and_reference_from_manual_reviewer(monkeypatch, tmp_path
         summary = client.get(root).json()["results"]["all"]
         assert summary["manual"]["urgent_missed"] == 1
         assert summary["assisted"]["urgent_missed"] == 0
+
+def test_verified_citizen_registration_and_mobile_login(monkeypatch):
+    limits.clear()
+    outbox = []
+    verification_email(monkeypatch, outbox)
+    email, mobile, password = "verify-login@example.org", "01800123456", "test-verify-login-password"
+    details = {"email": email, "mobile": mobile, "password": password, "name": "Verification Test"}
+    with TestClient(app) as client:
+        for invalid in ("test..user@example.org", "test@-example.org", "test@example.c"):
+            assert client.post("/api/auth/register", json={**details, "email": invalid}).status_code == 422
+        assert outbox == []
+        start = client.post("/api/auth/register", json=details)
+        assert start.status_code == 200
+        pending = start.json()
+        _, code = outbox[-1]
+        assert "code" not in pending and pending["verification_required"]
+        with SessionLocal() as db:
+            assert db.scalar(select(User.id).where(User.email == email)) is None
+        assert client.post("/api/auth/login", json={"email": email, "password": password}).status_code == 401
+        wrong = "111111" if code != "111111" else "222222"
+        assert confirm_email(client, pending, wrong).status_code == 400
+        assert confirm_email(client, {**pending, "challenge": "A" * 43}, code).status_code == 400
+        assert confirm_email(client, pending, code).status_code == 200
+        assert confirm_email(client, pending, code).status_code == 400
+        assert client.get("/api/auth/me").status_code == 401
+        assert client.post("/api/auth/login", json={"mobile": mobile, "password": "incorrect-password"}).status_code == 401
+        assert client.post("/api/auth/login", json={"mobile": "+88" + mobile, "password": password}).json()["email"] == email
+        assert client.post("/api/auth/logout").status_code == 200
+        assert client.post("/api/auth/login", json={"email": email, "password": password}).json()["email"] == email
+
+
+def test_unavailable_signup_mail_does_not_create_an_account(monkeypatch):
+    limits.clear()
+    monkeypatch.setattr(citizen_identity, "mail_settings", lambda: None)
+    with TestClient(app) as client:
+        response = client.post("/api/auth/register", json={
+            "email": "mail-unavailable@example.org", "mobile": "01800987654",
+            "password": "test-mail-outage-password", "name": "Mail Outage Test",
+        })
+        assert response.status_code == 503
+        with SessionLocal() as db:
+            assert db.scalar(select(User.id).where(User.email == "mail-unavailable@example.org")) is None
+
+
+@pytest.mark.parametrize(("category", "description", "language"), [
+    ("Road", "A large pothole has blocked traffic since yesterday", "English"),
+    ("Water", "স্কুলের পাশে দীর্ঘদিন ধরে জলাবদ্ধতা", "Bangla"),
+    ("Waste", "There is uncollected rubbish outside the market", "English"),
+    ("Electricity", "Amader elakay bidyut nai tin din dhore", "Banglish"),
+])
+def test_only_supported_report_categories_are_accepted(category, description, language):
+    limits.clear()
+    with TestClient(app) as client:
+        data = payload(category=category, text=description, language=language)
+        response = client.post("/api/complaints", json=data)
+        assert response.status_code == 200
+        assert response.json()["category"] == category
+
+
+def test_out_of_scope_or_mismatched_reports_are_not_created():
+    limits.clear()
+    description = "My employer did not pay my salary last month"
+    unrelated = payload(text=description)
+    with TestClient(app) as client:
+        before = client.get("/api/public/summary").json()["total"]
+        rejected = (unrelated, {**unrelated, "category": "Road"}, payload(category="Gas"),
+                    payload(category="Health", text="The government hospital has no ambulance service"))
+        for index, candidate in enumerate(rejected):
+            response = client.post("/api/complaints", json={**candidate, "mobile": f"0180012345{index}"})
+            assert response.status_code == 422
+            assert response.json()["detail"] == "Describe an issue in a supported complaint category"
+        response = client.post("/api/complaints/with-evidence", data={"complaint": json.dumps(unrelated)},
+                               files={"file": ("image.png", b"invalid image data", "image/png")})
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Describe an issue in a supported complaint category"
+        assert client.post("/api/analyze", json={"text": description}).status_code == 422
+        assert client.get("/api/public/summary").json()["total"] == before
