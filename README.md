@@ -1,5 +1,5 @@
-# CivicAI Bangladesh 🇧🇩
-### AI-Powered Smart Public Complaint & Municipal Management Platform
+CivicAI Bangladesh 🇧🇩
+AI-Powered Smart Public Complaint & Municipal Management Platform
 
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.14-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-emerald.svg)](https://fastapi.tiangolo.com/)
@@ -7,13 +7,13 @@
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-v4-teal.svg)](https://tailwindcss.com/)
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/License-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 
-**CivicAI Bangladesh** is a production-ready, full-stack, AI-powered public complaint management platform designed specifically for the civic and municipal landscape of Bangladesh.
+CivicAI Bangladesh is a production-ready, full-stack, AI-powered public complaint management platform designed specifically for the civic and municipal landscape of Bangladesh.
 
-It allows citizens across all **64 districts** to report real-world problems in their local communities, track complaint resolution in real time, communicate with municipal authorities, and view transparent progress milestones—with **both Guest Access (No Login Required)** and **Registered Citizen Accounts**.
+It allows citizens across all 64 districts to report real-world problems in their local communities, track complaint resolution in real time, communicate with municipal authorities, and view transparent progress milestones—with both Guest Access (No Login Required) and Registered Citizen Accounts.
 
 ---
 
-## 🌟 Core Highlights
+Core Highlights
 
 1. **Genuine AI Intelligence Engine (BanglaPSG Aligned)**:
    - **Model 1 (Category Classification):** Automatically routes complaints into 10 civic sectors (*Infrastructure, Water & Drainage, Waste, Power, Public Safety, Environment, Health, Traffic, Corruption*).
@@ -38,8 +38,7 @@ It allows citizens across all **64 districts** to report real-world problems in 
    - Immutable administrative audit logs.
 
 ---
-
-## 🏛️ System Architecture
+System Architecture
 
 ```
                   ┌───────────────────────────────────────────────┐
@@ -66,8 +65,7 @@ It allows citizens across all **64 districts** to report real-world problems in 
 ```
 
 ---
-
-## ⚡ Quick Start Guide
+Quick Start Guide
 
 ### Prerequisites
 - Python 3.10+ (Tested on Python 3.11 & 3.14)
@@ -104,10 +102,9 @@ Open your browser at: `http://localhost:5173`
 
 ---
 
-## 🔑 Demo & Testing Credentials
+Demo & Testing Credentials
 
 For evaluation and instant testing, pre-configured accounts are seeded:
-
 | Role | Email | Password | Access Capabilities |
 | :--- | :--- | :--- | :--- |
 | **Central Administrator** | `admin@civicai.gov.bd` | `Admin@CivicAI2026!` | Full verification, override, dispatch, duplicate merge, AI metrics, audit logs |
@@ -120,7 +117,7 @@ For evaluation and instant testing, pre-configured accounts are seeded:
 
 ---
 
-## 📊 AI Model Evaluation Telemetry
+AI Model Evaluation Telemetry
 
 Evaluated on an independent 315-sample test set across all 3 language modalities:
 
@@ -135,8 +132,7 @@ Evaluated on an independent 315-sample test set across all 3 language modalities
 | **Banglish (Phonetic) F1**| **1.000** | **1.000** | **0.961** |
 
 ---
-
-## 📂 Project Organization
+Project Organization
 
 ```
 civicai-bangladesh/
@@ -170,7 +166,7 @@ civicai-bangladesh/
 
 ---
 
-## 🛡️ Security & Privacy Architecture
+Security & Privacy Architecture
 
 - **Password Cryptography**: 12-round bcrypt salted hashing.
 - **Session Security**: Stateless cryptographically signed JWT tokens with expiration.
@@ -181,7 +177,7 @@ civicai-bangladesh/
 
 ---
 
-## 📜 License & Citation
+License & Citation
 
 CivicAI Bangladesh is licensed under the [Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/).
 Designed and implemented for transparent civic governance and academic research in Bangladesh.
