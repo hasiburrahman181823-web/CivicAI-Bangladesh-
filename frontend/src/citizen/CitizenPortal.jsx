@@ -6,12 +6,13 @@ import {
   Sparkles, Sun, Trash2, UserRound, X, Zap,
 } from 'lucide-react';
 import {request} from '../api/client';
-import {evidenceAccept, validEvidence} from '../api/evidence';
-import {MediaTools} from '../components/ModelTools';
+import {complaintCategoryFeedback, evidenceAccept, evidenceFeedback, validEvidence} from '../api/evidence';
 import {TicketActivity} from '../components/TicketActivity';
 import {AdminPasswordRecovery, FirstAdminSetup, PasswordRecovery, RecoveryCode, recoveryLabel} from './AccountRecovery';
 import {PublicDashboard} from './PublicDashboard';
 import {copy} from './copy';
+import {ComplaintLocation} from './ComplaintLocation';
+import {detectComplaintLanguage} from './detectComplaintLanguage';
 import {translateWorkspace, WorkspaceLanguage} from '../workspaceLanguage';
 import './portal.css';
 
@@ -20,12 +21,14 @@ const launchYear = 2026;
 const issueIcons = [Construction, Droplets, Trash2, Zap];
 const issueCategories = ['Road', 'Water', 'Waste', 'Electricity'];
 const languages = ['Bangla', 'English', 'Banglish'];
-const emptyForm = {title: '', area: '', text: '', category: '', time: '', language: '', latitude: '', longitude: '', mobile: ''};
+const emptyForm = {area: '', text: '', category: '', time: '', language: '', location: null, mobile: ''};
 const isPreview = import.meta.env.VITE_UI_PREVIEW === '1';
 const hasLocalEmailPreview = Boolean(document.querySelector('meta[name="civicai-preview-inbox"]'));
 const mobileFormat = /^(?:\+?88)?01[3-9][0-9]{8}$/;
 
 function errorCopy(t, problem, context) {
+  const mismatch = complaintCategoryFeedback(problem, t === copy.bn ? 'bn' : 'en');
+  if (mismatch) return mismatch;
   if (problem.message === 'Describe an issue in a supported complaint category') return t.outsideCategory;
   if (problem.status === 429) return t.rateLimited;
   if (!problem.status || problem.status >= 500 || problem.status < 400) return t.serviceUnavailable;
@@ -228,7 +231,7 @@ export function CitizenPortal() {
             <div className="citizen-container citizen-hero-inner">
               <HeroOverview t={t} language={language} headingRef={homeHeading} show={!dashboard && !tracking && !profile && !admin && !showingRecovery}/>
               <section className="citizen-card citizen-report" id="report" tabIndex={-1} ref={reportPanel} aria-label={t.formTitle}>
-                <ComplaintForm t={t} language={language} onTrack={trackReport} models={models}
+                <ComplaintForm t={t} language={language} onTrack={trackReport}
                   session={session} checkingSession={checkingSession} onExpired={() => setSession(null)}
                   onSignIn={() => setAccount('report')}/>
               </section>
@@ -339,7 +342,7 @@ function CardHeader({Icon, title, intro, headingRef, primaryHeading = false, act
   </div>;
 }
 
-function ComplaintForm({t, language, onTrack, models, session, checkingSession, onExpired, onSignIn}) {
+function ComplaintForm({t, language, onTrack, session, checkingSession, onExpired, onSignIn}) {
   const [form, setForm] = useState(emptyForm);
   const [receipt, setReceipt] = useState(null);
   const [action, setAction] = useState(null);
@@ -375,7 +378,10 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       } else {
         const draft = await draftRequest('get', draftKey);
         if (draft) {
-          setForm({...emptyForm, ...draft.form, mobile: ''});
+          const {area, text, category, time, language, location, latitude, longitude} = draft.form;
+          const legacyPin = latitude && longitude
+            ? {latitude: Number(latitude), longitude: Number(longitude)} : null;
+          setForm({...emptyForm, area, text, category, time, language, location: location ?? legacyPin});
           setEvidence(draft.evidence || null);
           if (fileInput.current) fileInput.current.value = '';
           setSuggestion(null);
@@ -390,13 +396,14 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       setAction(null);
     }
   }
+  const fileInput = useRef(null);
   const receiptHeading = useRef(null);
   const suggestionFeedback = useRef(null);
-  const fileInput = useRef(null);
   const busy = action !== null;
   const number = new Intl.NumberFormat(language === 'bn' ? 'bn-BD' : 'en-GB');
   const report = t.homeReport;
-  const complaintLanguage = form.language || (/[\u0980-\u09ff]/.test(form.text) ? 'Bangla' : form.text.trim() ? 'English' : language === 'bn' ? 'Bangla' : 'English');
+  const detectedLanguage = form.text.trim() ? detectComplaintLanguage(form.text) : '';
+  const complaintLanguage = form.language || detectedLanguage || (language === 'bn' ? 'Bangla' : 'English');
   const normalizedMobile = form.mobile.replace(/[০-৯]/g, digit => String(digit.charCodeAt(0) - 2534)).replace(/[\s()-]/g, '');
   const nationalMobile = /^1[3-9][0-9]{8}$/.test(normalizedMobile) ? '0' + normalizedMobile : normalizedMobile;
   const validMobile = mobileFormat.test(nationalMobile);
@@ -435,8 +442,8 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
         signal: controller.signal,
       }));
     } catch (problem) {
-      setSuggestionError(problem.message === 'Describe an issue in a supported complaint category'
-        ? 'outsideCategory' : problem.status === 429 ? 'rateLimited' : 'suggestionUnavailable');
+      setSuggestionError(complaintCategoryFeedback(problem, language) || (problem.message === 'Describe an issue in a supported complaint category'
+        ? 'outsideCategory' : problem.status === 429 ? 'rateLimited' : 'suggestionUnavailable'));
     } finally {
       clearTimeout(timeout);
       setAction(null);
@@ -446,18 +453,14 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
   async function submit(event) {
     event.preventDefault();
     if (isPreview || busy || checkingSession) return;
-    const {title, area, text, latitude, longitude} = form;
-    if (title.trim().length < 5 || area.trim().length < 2 || text.trim().length < 10) {
+    const {area, text, location} = form;
+    if (text.trim().length < 10) {
       setError('shortReport');
       return;
     }
     const date = form.time ? new Date(form.time) : new Date();
     if (Number.isNaN(date.getTime()) || date.getTime() > Date.now()) {
       setError('invalidTime');
-      return;
-    }
-    if ((latitude === '') !== (longitude === '')) {
-      setError('coordinatePair');
       return;
     }
     if ((!session || form.mobile.trim()) && !validMobile) {
@@ -471,21 +474,21 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
     setAction('submit');
     setError(null);
     try {
+      const title = text.trim().replace(/\s+/gu, ' ').slice(0, 120);
+      const fallbackArea = location ? report.pinnedArea : report.unspecifiedArea;
       const complaint = JSON.stringify({
-        title: title.trim(), area: area.trim(), text: text.trim(),
+        title, area: area.trim().length >= 2 ? area.trim() : fallbackArea, text: text.trim(),
         occurred_at: date.toISOString(), language: complaintLanguage, category: form.category,
-        latitude: latitude === '' ? null : Number(latitude),
-        longitude: longitude === '' ? null : Number(longitude),
+        latitude: location?.latitude ?? null,
+        longitude: location?.longitude ?? null,
         ...(validMobile ? {mobile: nationalMobile} : {}),
       });
-      const withEvidence = evidence;
-      const body = withEvidence ? new FormData() : complaint;
-      if (withEvidence) {
+      const body = evidence ? new FormData() : complaint;
+      if (evidence) {
         body.append('complaint', complaint);
         body.append('file', evidence);
       }
-      const path = withEvidence ? '/complaints/with-evidence' : '/complaints';
-      const result = await request(path, {method: 'POST', body});
+      const result = await request(evidence ? '/complaints/with-evidence' : '/complaints', {method: 'POST', body});
       if (!result?.id || !result?.tracking_key) throw new Error('Missing receipt');
       void draftRequest('delete', draftKey).catch(() => {});
       setDraftStatus('');
@@ -498,9 +501,6 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       if (problem.message === 'A Bangladesh mobile number is required for guest complaints') {
         onExpired();
         setError('mobileError');
-      } else if (evidence && (problem.status === 413 ||
-        (problem.status === 422 && /^Upload a valid|^Upload a playable|^Evidence videos/.test(problem.message)))) {
-        setError('evidenceError');
       } else setError(problem);
     } finally {
       setAction(null);
@@ -544,16 +544,6 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
       </div>}
       {!isPreview && <small>{draftWords.help}</small>}
       {draftStatus && <small role="status">{draftWords[draftStatus]}</small>}
-      <div className="citizen-form-row">
-        <label>{t.title}
-          <input name="title" value={form.title} onChange={change} placeholder={t.titlePlaceholder} minLength={5} maxLength={120} required disabled={busy}/>
-        </label>
-        <label>{t.area}
-          <span className="citizen-location-input"><MapPin size={16} aria-hidden="true"/>
-            <input name="area" value={form.area} onChange={change} placeholder={t.areaPlaceholder} minLength={2} maxLength={120} required disabled={busy}/>
-          </span>
-        </label>
-      </div>
       <div className="citizen-description">
         <label>{t.complaintCategory}
           <select name="category" value={form.category} onChange={change} disabled={busy} required>
@@ -577,7 +567,7 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
         </div>
         <div className="citizen-suggestion-feedback" id="complaint-suggestion" ref={suggestionFeedback}
           aria-live="polite" aria-busy={action === 'suggest'}>
-          {suggestionError && <p className="citizen-error">{report[suggestionError] || t[suggestionError]}</p>}
+          {suggestionError && <p className="citizen-error">{report[suggestionError] || t[suggestionError] || suggestionError}</p>}
           {suggestion && <TriageSuggestion result={suggestion} t={t} language={language} number={number}/>}
         </div>
       </div>
@@ -615,18 +605,16 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
             <small>{t.timeHint}</small>
           </label>
           <label>{t.complaintLanguage}
-            <select name="language" value={complaintLanguage} onChange={change} disabled={busy}>
+            <select name="language" value={form.language} onChange={change} disabled={busy}>
+              <option value="">{detectedLanguage ? `${t.languageNames[detectedLanguage]} · ${report.detectedLanguage}` : report.autoLanguage}</option>
               {languages.map(value => <option key={value} value={value}>{t.languageNames[value]}</option>)}
             </select>
           </label>
         </div>
-        <div className="citizen-form-row">
-          <label>{t.latitude}<input name="latitude" type="number" step="any" min="-90" max="90" value={form.latitude} onChange={change} disabled={busy}/></label>
-          <label>{t.longitude}<input name="longitude" type="number" step="any" min="-180" max="180" value={form.longitude} onChange={change} disabled={busy}/></label>
-        </div>
-        <small>{t.coordinateHint}</small>
+        <ComplaintLocation t={t} language={language} area={form.area} onChange={change}
+          location={form.location} onLocation={location => setForm(current => ({...current, location}))} disabled={busy}/>
       </details>
-      {error && <p className="citizen-error" role="alert">{typeof error === 'string' ? report[error] || t[error] : errorCopy(t, error, 'report')}</p>}
+      {error && <p className="citizen-error" role="alert">{typeof error === 'string' ? report[error] || t[error] : (evidence && evidenceFeedback(error, language)) || errorCopy(t, error, 'report')}</p>}
       <button className="citizen-button citizen-submit" type="submit" value="submit" disabled={busy || isPreview || checkingSession}>
         <Sparkles size={18} aria-hidden="true"/><span>{action === 'submit' ? (evidence ? report.uploading : t.sending) : report.submit}</span>
       </button>
@@ -634,18 +622,6 @@ function ComplaintForm({t, language, onTrack, models, session, checkingSession, 
     {!session && !checkingSession && <button className="citizen-report-account" type="button" onClick={onSignIn} disabled={isPreview}>
       <UserRound size={16} aria-hidden="true"/>{report.accountHelp}<ArrowRight size={15} aria-hidden="true"/>
     </button>}
-    {(models?.voice || models?.image) && <MediaTools
-      voiceAvailable={models.voice}
-      imageAvailable={models.image}
-      language={complaintLanguage}
-      uiLanguage={language}
-      onTranscript={text => {
-        setForm(previous => ({...previous, text: text.slice(0, 1000)}));
-        setError(null);
-        setSuggestion(null);
-        setSuggestionError(null);
-      }}
-    />}
   </>;
 }
 

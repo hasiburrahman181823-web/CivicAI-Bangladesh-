@@ -21,6 +21,7 @@ from backend.app.db import Base, SessionLocal, get_db
 from backend.app.models import CitizenContact, Complaint, ComplaintIntake, EmailResetCode, TicketAssignment, TicketEvent, TicketNotice, User
 from backend.app.routers import citizen_identity, recovery, tickets
 from backend.app.services import notifications
+from backend.app.ml import evidence_match
 from backend.app.security import JWT_SECRET, SESSION_AUDIENCE, SESSION_ISSUER
 
 def payload(**changes):
@@ -198,7 +199,8 @@ def test_assignment_and_deadline_notifications_are_dispatched_once(monkeypatch):
                 assert admin.get(path).json()["workflow"]["escalated_at"] is not None
 
 
-def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers():
+def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers(monkeypatch):
+    monkeypatch.setattr(evidence_match, "label_frame", lambda frame: "Water")
     limits.clear()
     staff = {"email": "evidence-review@example.org", "password": "test-evidence-review-password"}
     image = io.BytesIO()
@@ -253,6 +255,42 @@ def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers(
             assert len(downloaded.content) == proof["size"]
             assert b"private fixture metadata" not in downloaded.content
         assert guest.get("/api/public/summary").json()["total"] == before + 2
+
+
+@pytest.mark.parametrize(("label", "error_prefix"), [
+    ("Waste", "Evidence appears to show Waste"),
+    ("unrelated", "Evidence does not show"),
+    (None, "Evidence does not clearly show"),
+])
+def test_mismatched_guest_evidence_does_not_create_complaint(monkeypatch, label, error_prefix):
+    limits.clear()
+    monkeypatch.setattr(evidence_match, "label_frame", lambda frame: label)
+    image = io.BytesIO()
+    Image.new("RGB", (48, 48), "red").save(image, "PNG")
+    with TestClient(app) as client:
+        before = client.get("/api/public/summary").json()["total"]
+        response = client.post("/api/complaints/with-evidence",
+                               data={"complaint": json.dumps(payload())},
+                               files={"file": ("proof.png", image.getvalue(), "image/png")})
+        assert response.status_code == 422
+        assert response.json()["detail"].startswith(error_prefix)
+        assert client.get("/api/public/summary").json()["total"] == before
+
+
+def test_video_evidence_requires_multiple_matching_frames(monkeypatch):
+    monkeypatch.setattr(evidence_match, "label_frame", lambda frame: frame)
+    decide = evidence_match.evidence_decision
+    assert decide(iter(["Road"]), "Road", minimum_frames=2) == "uncertain"
+    assert decide(iter(["Road", "Waste", "Waste"]), "Road", minimum_frames=2) == "Waste"
+    assert decide(iter(["Road", "Road", None]), "Road", minimum_frames=2) == "match"
+
+
+def test_report_explains_category_description_mismatch():
+    limits.clear()
+    with TestClient(app) as client:
+        response = client.post("/api/complaints", json=payload(category="Road"))
+        assert response.status_code == 422
+        assert "describe Water" in response.json()["detail"]
 
 
 def test_guest_mobile_encryption_and_audited_contact_access(monkeypatch):
@@ -321,6 +359,11 @@ def test_ticket_ownership_evidence_updates_and_legacy_password(monkeypatch):
         assert client.post(path + "/evidence", files={"file": ("large.png", b"x" * 2100000)}).status_code == 413
         raw = io.BytesIO()
         Image.new("RGB", (10, 10), "green").save(raw, format="PNG")
+        monkeypatch.setattr(evidence_match, "label_frame", lambda frame: "Waste")
+        mismatch = client.post(path + "/evidence", files={"file": ("evidence.png", raw.getvalue())})
+        assert mismatch.status_code == 422 and "show Waste" in mismatch.json()["detail"]
+        assert client.get(path).json()["evidence"] == []
+        monkeypatch.setattr(evidence_match, "label_frame", lambda frame: "Water")
         uploaded = client.post(path + "/evidence", files={"file": ("evidence.png", raw.getvalue())})
         assert uploaded.status_code == 201
         evidence_url = path + "/evidence/" + uploaded.json()["id"]

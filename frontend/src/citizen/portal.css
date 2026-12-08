@@ -387,3 +387,19 @@ body { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .citizen-shell *, .citizen-shell *::before, .citizen-shell *::after { transition: none; animation: none; }
 }
+.citizen-complaint-location { padding: 0 0 11px; color: var(--ink); }
+.citizen-location-control { display: grid; grid-template-columns: 44px minmax(0, 1fr); margin-top: 6px; }
+.citizen-location-trigger { display: grid; place-items: center; color: var(--brand); background: var(--paper); border: 1px solid var(--report-edge); border-radius: 8px 0 0 8px; min-height: 44px; }
+.citizen-location-trigger:hover { background: var(--report-control); }
+.citizen-report .citizen-form .citizen-location-control input { margin: 0; border-inline-start: 0; border-radius: 0 8px 8px 0; }
+.citizen-location-selected, .citizen-map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
+.citizen-map-dialog { width: min(530px, calc(100% - 28px)); color: var(--ink); }
+.citizen-map-dialog h2 { padding-inline-end: 38px; }
+.citizen-map-surface { margin-block: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); }
+.citizen-map-surface svg { display: block; width: 100%; height: min(42dvh, 320px); }
+.citizen-map-surface small { display: block; text-align: end; color: var(--muted); font-size: 11px; }
+.citizen-map-marker { fill: var(--brand); }
+.citizen-map-marker circle:last-child { stroke: var(--paper); stroke-width: 1.1; }
+.citizen-map-use { margin-top: 10px; }
+.citizen-map-surface .report-map-boundary { fill: var(--report-control); stroke: var(--brand); stroke-width: 1; stroke-linejoin: round; }
+.citizen-map-surface .report-map-place { fill: var(--ink); font-size: 8px; font-weight: 700; }

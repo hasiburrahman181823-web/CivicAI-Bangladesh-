@@ -1,4 +1,7 @@
+import contextlib
 import io
+import logging
+from itertools import islice
 import uuid
 
 import av
@@ -6,6 +9,9 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 from ..models import TicketEvidence, TicketVideoEvidence
+from ..ml.evidence_match import PROMPTS, evidence_decision, slot
+
+logger = logging.getLogger(__name__)
 
 
 MAX_IMAGE_SIZE = 2 * 1024 * 1024
@@ -110,6 +116,56 @@ def prepare_evidence(file):
     if container:
         return sanitize_video(blob, container), VIDEO_TYPES[container]
     return sanitize_image(blob), "image/jpeg"
+
+
+def evidence_frames(content, content_type):
+    if content_type == "image/jpeg":
+        with Image.open(io.BytesIO(content)) as image:
+            yield image
+        return
+
+    with open_video(content, content_type.split("/", 1)[1]) as video:
+        stream = video.streams.video[0]
+        stream.codec_context.thread_count = 2
+        duration = (float(stream.duration * stream.time_base) if stream.duration else
+                    video.duration / av.time_base if video.duration else 0)
+        if not 0 < duration <= MAX_VIDEO_SECONDS + 0.25:
+            return
+        ratios = (0.15, 0.5, 0.85) if duration < 1 else (0.08, 0.28, 0.5, 0.72, 0.92)
+        start = stream.start_time or 0
+        for ratio in ratios:
+            pts = start + int(duration * ratio / stream.time_base)
+            video.seek(pts, stream=stream, backward=True)
+            for frame in islice(video.decode(stream), 90):
+                if frame.pts is not None and frame.pts >= pts:
+                    scale = 384 / max(frame.width, frame.height)
+                    yield frame.reformat(width=max(1, round(frame.width * scale)),
+                                         height=max(1, round(frame.height * scale)), format="rgb24").to_image()
+                    break
+
+
+def check_evidence_category(content, content_type, category):
+    if category not in PROMPTS or category == "unrelated":
+        raise HTTPException(422, "Choose a supported complaint category before attaching evidence")
+    if not slot.acquire(blocking=False):
+        raise HTTPException(429, "Evidence checking is busy. Try again shortly.")
+    try:
+        with contextlib.closing(evidence_frames(content, content_type)) as frames:
+            decision = evidence_decision(frames, category, minimum_frames=2 if content_type.startswith("video/") else 1)
+    except av.FFmpegError as error:
+        raise HTTPException(422, "Could not read enough video frames. Record a clearer MP4 or WebM clip") from error
+    except Exception as error:
+        logger.error("Evidence verification failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Evidence checking is temporarily unavailable") from error
+    finally:
+        slot.release()
+    if decision == "match":
+        return
+    if decision in PROMPTS and decision != "unrelated":
+        raise HTTPException(422, f"Evidence appears to show {decision}. Choose a matching category or replace the file")
+    if decision == "unrelated":
+        raise HTTPException(422, "Evidence does not show a supported civic issue. Replace it with a relevant photo or video")
+    raise HTTPException(422, "Evidence does not clearly show the selected issue. Upload a clearer photo or video")
 
 
 def evidence_record(complaint_id, content, content_type):

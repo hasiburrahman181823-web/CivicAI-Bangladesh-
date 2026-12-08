@@ -204,7 +204,7 @@ class RequestProtection:
                 out["X-Content-Type-Options"] = "nosniff"
                 out["Referrer-Policy"] = "no-referrer"
                 out["X-Frame-Options"] = "DENY"
-                out["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+                out["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self), payment=()"
                 out["Content-Security-Policy"] = CSP
                 if private:
                     out["Cache-Control"] = "no-store"

@@ -22,7 +22,7 @@ from .db import Base, engine, get_db
 from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User, VerifiedCitizenIdentity
 from .schemas import CitizenCredentials, Credentials, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
-from .services.complaint_scope import UNSUPPORTED_CATEGORY, public_category
+from .services.complaint_scope import PUBLIC_ISSUE_TERMS, UNSUPPORTED_CATEGORY, public_category
 from .ml.embeddings import load_encoder
 from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
 from .ml.intake import assess, load_intake_model
@@ -32,7 +32,7 @@ from .routers.tickets import router as ticket_router
 from .routers.operations import router as operations_router
 from .routers.citizen_identity import mobile_digest, router as citizen_identity_router, start_verification
 from .services.intake import masked_contact, seal_intake
-from .services.evidence import evidence_json, evidence_record, prepare_evidence
+from .services.evidence import check_evidence_category, evidence_json, evidence_record, prepare_evidence
 from .services.notifications import enabled as ticket_notices_enabled, run_notifications, stop_notifications
 from .privacy import redact_input, redact_contact
 from .security import COOKIE, RequestProtection, configure_limit_store, get_session, guarded_password_operation, hasher, issue_session, limits, session_digest, throttle
@@ -263,6 +263,9 @@ def analysis(data: ComplaintSuggestion, request: Request):
 def analyze_public_complaint(text, language, *, selected=None, occurred_at=None):
     category = public_category(text, selected)
     if category is None:
+        alternative = public_category(text) if selected in PUBLIC_ISSUE_TERMS else None
+        if alternative is not None:
+            raise HTTPException(422, f"Complaint text appears to describe {alternative}. Check the category or description")
         raise HTTPException(422, UNSUPPORTED_CATEGORY)
     result = analyze(text, text_model, language)
     category = public_category(text, selected, result["category"]) or category
@@ -303,6 +306,8 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
     data = redact_input(data)
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
     media = prepare_evidence(file) if file is not None else None
+    if media is not None:
+        check_evidence_category(*media, result["category"])
     tracking_key = secrets.token_urlsafe(24)
     result["assessment"] = assess(data.title, data.text, result["category"], result["priority"])
     item = Complaint(id=str(uuid.uuid4()), tracking_hash=hashlib.sha256(tracking_key.encode()).hexdigest(),

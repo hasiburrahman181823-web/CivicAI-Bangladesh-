@@ -16,6 +16,7 @@ COPY backend/requirements.txt backend/requirements-ml.txt /app/backend/
 RUN pip install --no-cache-dir -r backend/requirements.txt -r backend/requirements-ml.txt
 COPY backend /app/backend
 ADD backend/civicai-models.tar.gz /app/release-models/
+RUN python backend/scripts/install_evidence_model.py /app/release-models/evidence-clip
 COPY --from=frontend /web/dist /app/dist
 USER 10001:10001
 EXPOSE 8000

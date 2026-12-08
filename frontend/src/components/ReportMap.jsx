@@ -8,7 +8,7 @@ const height = 310;
 const margin = 25;
 const scale = 40;
 
-function project(longitude, latitude) {
+export function project(longitude, latitude) {
   return [
     (width - (bounds.east - bounds.west) * scale) / 2 + (longitude - bounds.west) * scale,
     margin + (bounds.north - latitude) * scale,
@@ -19,6 +19,18 @@ const boundary = outline.rings.map(ring => ring.map(([lng, lat], index) => {
   const [x, y] = project(lng, lat);
   return (index === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1);
 }).join(' ') + ' Z').join(' ');
+
+export const bangladeshView = `0 0 ${width} ${height}`;
+
+export function BangladeshBasemap({translate}) {
+  return <>
+      <path d={boundary} className="report-map-boundary"/>
+      {[['DHAKA', 90.40, 23.81], ['CHATTOGRAM', 91.83, 22.36], ['SYLHET', 91.87, 24.90]].map(([name, lng, lat]) => {
+        const [x, y] = project(lng, lat);
+        return <text key={name} x={x + 13} y={y + 15} className="report-map-place">{translate(name)}</text>;
+      })}
+  </>;
+}
 
 export function isMapped(report) {
   const {latitude, longitude} = report;
@@ -41,12 +53,8 @@ export function ReportMap({records, onSelect}) {
   const opened = groups.get(selectedGroup);
 
   return <div className="report-map">
-    <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={t('Bangladesh complaint map')}>
-      <path d={boundary} className="report-map-boundary"/>
-      {[['DHAKA', 90.40, 23.81], ['CHATTOGRAM', 91.83, 22.36], ['SYLHET', 91.87, 24.90]].map(([name, lng, lat]) => {
-        const [x, y] = project(lng, lat);
-        return <text key={name} x={x + 13} y={y + 15} className="report-map-place">{t(name)}</text>;
-      })}
+    <svg viewBox={bangladeshView} role="group" aria-label={t('Bangladesh complaint map')}>
+      <BangladeshBasemap translate={t}/>
       {Array.from(groups, ([key, {x, y, reports}]) => {
         const multiple = reports.length > 1;
         function select() {

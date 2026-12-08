@@ -14,7 +14,7 @@ from ..models import Audit, CitizenUpdate, Complaint, ComplaintIntake, Resolutio
 from ..privacy import redact_contact
 from ..schemas import ContactAccessInput, FollowupInput
 from ..security import get_session, throttle
-from ..services.evidence import MEDIA_EXTENSIONS, MAX_EVIDENCE, MAX_IMAGE_SIZE, evidence_json, evidence_record, prepare_evidence, sanitize_image
+from ..services.evidence import MEDIA_EXTENSIONS, MAX_EVIDENCE, MAX_IMAGE_SIZE, check_evidence_category, evidence_json, evidence_record, prepare_evidence, sanitize_image
 from ..services.intake import contact_reviewers, masked_contact, open_intake
 from ..services.notifications import queue_assignment_notices
 
@@ -320,7 +320,9 @@ def upload_evidence(complaint_id: uuid.UUID, request: Request, file: UploadFile 
                 for model in EVIDENCE_MODELS)
     if count >= MAX_EVIDENCE:
         raise HTTPException(409, "This ticket already has five evidence files")
-    proof = evidence_record(item.id, *prepare_evidence(file))
+    media = prepare_evidence(file)
+    check_evidence_category(*media, item.category)
+    proof = evidence_record(item.id, *media)
     db.add(proof)
     db.commit()
     return evidence_json(proof)

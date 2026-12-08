@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Bell, Clock3, Download, FilePlus2, MessageCircle, ShieldCheck} from 'lucide-react';
 import {API, request} from '../api/client';
-import {evidenceAccept, validEvidence} from '../api/evidence';
+import {evidenceAccept, evidenceFeedback, validEvidence} from '../api/evidence';
 import './ticket.css';
 
 const en = {
@@ -300,7 +300,8 @@ export function TicketActivity({id, language, admin = false}) {
       } else setMessage('');
       setVersion(previous => previous + 1);
     } catch (error) {
-      setProblem(evidence && error.status === 422 ? 'format' : activityProblem(error));
+      const detail = evidence ? evidenceFeedback(error, language) : null;
+      setProblem(detail ? {detail} : evidence && error.status === 422 ? 'format' : activityProblem(error));
     } finally {
       setBusy(false);
     }
@@ -361,6 +362,6 @@ export function TicketActivity({id, language, admin = false}) {
         <button className="ticket-button" type="submit" disabled={busy || !file}>{t.upload}</button>
       </form>}
     </section>
-    {problem && <p className="ticket-notice" role="alert">{t[problem]}</p>}
+    {problem && <p className="ticket-notice" role="alert">{problem.detail || t[problem]}</p>}
   </div>;
 }

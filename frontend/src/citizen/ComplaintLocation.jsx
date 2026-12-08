@@ -1,0 +1,119 @@
+import React, {useRef, useState} from 'react';
+import {LocateFixed, MapPin, X} from 'lucide-react';
+import {BangladeshBasemap, bangladeshView, isMapped, project} from '../components/ReportMap';
+import {translateWorkspace} from '../workspaceLanguage';
+
+const words = {
+  bn: {
+    open: 'বাংলাদেশের মানচিত্র খুলুন', title: 'বাংলাদেশের মানচিত্র',
+    help: 'বর্তমান অবস্থান দেখতে ডিভাইসের লোকেশন চালু করে ব্রাউজারকে অনুমতি দিন।',
+    current: 'বর্তমান অবস্থান দেখুন', waiting: 'অবস্থান খোঁজা হচ্ছে…',
+    denied: 'লোকেশন অনুমতি বন্ধ আছে। ডিভাইস ও ব্রাউজারের লোকেশন সেটিংস দেখে আবার চেষ্টা করুন।',
+    unavailable: 'অবস্থান পাওয়া যায়নি। ডিভাইসের লোকেশন চালু করে আবার চেষ্টা করুন।',
+    outside: 'বর্তমান অবস্থান বাংলাদেশের মানচিত্রের বাইরে।',
+    found: 'মানচিত্রে আপনার বর্তমান অবস্থান দেখানো হয়েছে।',
+    whole: 'পুরো বাংলাদেশ দেখুন', use: 'এই অবস্থান ব্যবহার করুন',
+    selected: 'মানচিত্রের অবস্থান যোগ করা হয়েছে।', clear: 'পিন সরান', close: 'বন্ধ করুন',
+  },
+  en: {
+    open: 'Open Bangladesh map', title: 'Bangladesh map',
+    help: 'Turn on device location and allow browser access to see where you are.',
+    current: 'Show my current location', waiting: 'Finding your location…',
+    denied: 'Location permission is off. Check your device and browser settings, then try again.',
+    unavailable: 'Could not find your location. Turn on device location and try again.',
+    outside: 'Your current location is outside the Bangladesh map.',
+    found: 'The map is centered on your current location.',
+    whole: 'Show all of Bangladesh', use: 'Use this location',
+    selected: 'Map location added.', clear: 'Remove pin', close: 'Close',
+  },
+};
+
+export function ComplaintLocation({language, t, area, onChange, location, onLocation, disabled}) {
+  const dialog = useRef(null);
+  const pending = useRef(false);
+  const generation = useRef(0);
+  const [point, setPoint] = useState(null);
+  const [zoom, setZoom] = useState(false);
+  const [status, setStatus] = useState('');
+  const labels = words[language];
+  const xy = point ? project(point.longitude, point.latitude) : null;
+  const view = zoom && xy ? `${xy[0] - 55} ${xy[1] - 49} 110 98` : bangladeshView;
+
+  function locate() {
+    if (pending.current) return;
+    if (!navigator.geolocation) {
+      setStatus('unavailable');
+      return;
+    }
+    pending.current = true;
+    const requestId = ++generation.current;
+    setStatus('waiting');
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      if (requestId !== generation.current) return;
+      pending.current = false;
+      const next = {latitude: coords.latitude, longitude: coords.longitude};
+      if (!isMapped(next)) {
+        setStatus('outside');
+        return;
+      }
+      setPoint(next);
+      setZoom(true);
+      setStatus('found');
+    }, error => {
+      if (requestId !== generation.current) return;
+      pending.current = false;
+      setStatus(error.code === 1 ? 'denied' : 'unavailable');
+    }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 30000});
+  }
+
+  function open() {
+    setPoint(location);
+    setZoom(false);
+    setStatus('');
+    dialog.current.showModal();
+    if (!location) locate();
+  }
+
+  return <div className="citizen-complaint-location">
+    <label htmlFor="complaint-area">{t.area}</label>
+    <div className="citizen-location-control">
+      <button type="button" className="citizen-location-trigger" aria-label={labels.open}
+        aria-haspopup="dialog" onClick={open} disabled={disabled}><MapPin size={19} aria-hidden="true"/></button>
+      <input id="complaint-area" name="area" value={area} onChange={onChange}
+        placeholder={t.areaPlaceholder} maxLength={120} disabled={disabled}/>
+    </div>
+    {location && <div className="citizen-location-selected">
+      <small role="status">{labels.selected}</small>
+      <button type="button" className="citizen-text-button" onClick={() => onLocation(null)} disabled={disabled}>{labels.clear}</button>
+    </div>}
+    <dialog className="citizen-card citizen-dialog citizen-map-dialog" ref={dialog} aria-labelledby="complaint-map-title" onClose={() => {
+      generation.current++;
+      pending.current = false;
+      setStatus('');
+    }}>
+      <button type="button" className="citizen-close" aria-label={labels.close} onClick={() => dialog.current.close()}><X size={20}/></button>
+      <h2 id="complaint-map-title">{labels.title}</h2>
+      <p>{labels.help}</p>
+      <div className="citizen-map-surface">
+        <svg viewBox={view} role="img" aria-label={labels.title}>
+          <BangladeshBasemap translate={message => translateWorkspace(language, message)}/>
+          {xy && <g transform={`translate(${xy.join(' ')})`} className="citizen-map-marker">
+            <circle r={zoom ? 6 : 9} opacity=".25"/><circle r={zoom ? 2.3 : 4}/>
+          </g>}
+        </svg>
+        <small>Natural Earth</small>
+      </div>
+      <div className="citizen-map-actions">
+        <button type="button" className="citizen-button" onClick={locate} disabled={status === 'waiting'}>
+          <LocateFixed size={17} aria-hidden="true"/>{labels.current}
+        </button>
+        {zoom && <button type="button" className="citizen-text-button" onClick={() => setZoom(false)}>{labels.whole}</button>}
+      </div>
+      <p role="status">{labels[status]}</p>
+      {point && <button type="button" className="citizen-button citizen-map-use" onClick={() => {
+        onLocation(point);
+        dialog.current.close();
+      }}><MapPin size={17} aria-hidden="true"/>{labels.use}</button>}
+    </dialog>
+  </div>;
+}
