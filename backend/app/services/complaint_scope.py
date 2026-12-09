@@ -1,6 +1,11 @@
 """Identify public-service issues accepted by the complaint intake."""
+import json
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
+
+from ..ml.intake import classify_head, index_head
 
 # These terms describe accepted public services.
 PUBLIC_ISSUE_TERMS = {
@@ -19,7 +24,7 @@ PUBLIC_ISSUE_TERMS = {
     ),
     "Waste": (
         r"\b(?:garbage|rubbish|trash|litter|waste (?:pile|collection|dumping|pickup)|"
-        r"illegal dumping|uncollected waste|dust[ -]?bins?|moyla|moila|aborjona)\b"
+        r"illegal dumping|uncollected waste|dust[ -]?bins?|moylar?|moilar?|aborjona)\b"
         r"|বর্জ্য|আবর্জনা|ময়লা|ময়লা|পরিচ্ছন্ন|ডাস্টবিন"
     ),
     "Electricity": (
@@ -31,13 +36,23 @@ PUBLIC_ISSUE_TERMS = {
 UNSUPPORTED_CATEGORY = "Describe an issue in a supported complaint category"
 
 
+@lru_cache(maxsize=1)
+def scope_model():
+    path = Path(__file__).resolve().parents[1] / "ml" / "complaint_scope_model.json"
+    return index_head(json.loads(path.read_text(encoding="utf-8")))
+
+
 def public_category(text, selected=None, suggestion=None):
     normalized = unicodedata.normalize("NFKC", text).casefold()
     matches = {category: len(set(re.findall(pattern, normalized)))
                for category, pattern in PUBLIC_ISSUE_TERMS.items()}
+    if selected is not None and selected not in matches:
+        return None
+    if not any(matches.values()):
+        prediction = classify_head(normalized, scope_model(), minimum_confidence=.75)
+        return prediction if prediction in matches and selected in (None, prediction) else None
     if selected is not None:
-        return selected if matches.get(selected, 0) else None
+        return selected if matches[selected] else None
     if matches.get(suggestion, 0):
         return suggestion
-    category = max(matches, key=matches.get)
-    return category if matches[category] else None
+    return max(matches, key=matches.get)

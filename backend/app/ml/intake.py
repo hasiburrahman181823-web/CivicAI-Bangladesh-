@@ -9,13 +9,20 @@ from pathlib import Path
 @lru_cache(maxsize=1)
 def load_intake_model():
     model = json.loads(Path(__file__).with_name("intake_model.json").read_text(encoding="utf-8"))
-    for head in model["heads"].values():
-        head["index"] = {token: column for column, token in enumerate(head.pop("tokens"))}
+    model["heads"] = {target: index_head(head) for target, head in model["heads"].items()}
     return model
 
 
+def index_head(head):
+    head["index"] = {token: column for column, token in enumerate(head.pop("tokens"))}
+    return head
+
+
 def classify_text(text, target):
-    head = load_intake_model()["heads"][target]
+    return classify_head(text, load_intake_model()["heads"][target], minimum_confidence=.61)
+
+
+def classify_head(text, head, *, minimum_confidence):
     text = re.sub(r"\s\s+", " ", text.lower())
     counts = Counter(text[start:start + size]
                      for size in (2, 3, 4) for start in range(len(text) - size + 1))
@@ -32,7 +39,7 @@ def classify_text(text, target):
     ]
     maximum = max(logits)
     confidence = 1 / sum(exp(score - maximum) for score in logits)
-    return head["labels"][logits.index(maximum)] if confidence >= .61 else "uncertain"
+    return head["labels"][logits.index(maximum)] if confidence >= minimum_confidence else "uncertain"
 
 
 DEPARTMENTS = {

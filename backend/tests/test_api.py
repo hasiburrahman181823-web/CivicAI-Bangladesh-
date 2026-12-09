@@ -868,12 +868,16 @@ def test_unavailable_signup_mail_does_not_create_an_account(monkeypatch):
 @pytest.mark.parametrize(("category", "description", "language"), [
     ("Road", "A large pothole has blocked traffic since yesterday", "English"),
     ("Road", "Amader elakar rasta bhenge geche", "Banglish"),
+    ("Road", "road amer basar samne kharep ace", "Banglish"),
     ("Water", "স্কুলের পাশে দীর্ঘদিন ধরে জলাবদ্ধতা", "Bangla"),
     ("Water", "Mohollay pani ashe na tin din dhore", "Banglish"),
+    ("Water", "kol khulle ekdom kichu ase na", "Banglish"),
     ("Waste", "There is uncollected rubbish outside the market", "English"),
     ("Waste", "বাজারের পাশে ডাস্টবিন উপচে পড়ছে", "Bangla"),
+    ("Waste", "elakar dustbeen ta puura bhora", "Banglish"),
     ("Electricity", "Amader elakay bidyut nai tin din dhore", "Banglish"),
     ("Electricity", "Amader elakay current ashe na kal theke", "Banglish"),
+    ("Electricity", "karent geche fojr theke", "Banglish"),
 ])
 def test_only_supported_report_categories_are_accepted(category, description, language):
     limits.clear()
@@ -905,3 +909,15 @@ def test_out_of_scope_or_mismatched_reports_are_not_created():
         assert response.json()["detail"] == "Describe an issue in a supported complaint category"
         assert client.post("/api/analyze", json={"text": description}).status_code == 422
         assert client.get("/api/public/summary").json()["total"] == before
+
+
+def test_scope_model_rejects_unrelated_or_wrongly_categorized_text():
+    limits.clear()
+    with TestClient(app) as client:
+        for text, category in (
+            ("amar basar samner laptop kharep ace", "Road"),
+            ("amar basha te gas ashe na", "Water"),
+            ("road amer basar samne kharep ace", "Electricity"),
+        ):
+            suggestion = client.post("/api/analyze", json={"text": text, "category": category, "language": "Banglish"})
+            assert suggestion.status_code == 422
