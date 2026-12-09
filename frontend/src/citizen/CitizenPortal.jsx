@@ -37,6 +37,11 @@ function errorCopy(t, problem, context) {
     if (problem.status === 422) return t.auth.invalidFields;
     return t.auth.failed;
   }
+  if (context === 'report') {
+    if (problem.status === 403) return t.reportConnection;
+    if (Array.isArray(problem.fields) &&
+        problem.fields.some(item => item?.field?.split('.').at(-1) === 'occurred_at')) return t.invalidTime;
+  }
   return t.invalidReport;
 }
 
@@ -466,8 +471,8 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       setError('shortReport');
       return;
     }
-    const date = form.time ? new Date(form.time) : new Date();
-    if (Number.isNaN(date.getTime()) || date.getTime() > Date.now()) {
+    const date = form.time ? new Date(form.time) : null;
+    if (date && (Number.isNaN(date.getTime()) || date.getTime() > Date.now())) {
       setError('invalidTime');
       return;
     }
@@ -486,7 +491,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       const fallbackArea = location ? report.pinnedArea : report.unspecifiedArea;
       const complaint = JSON.stringify({
         title, area: area.trim().length >= 2 ? area.trim() : fallbackArea, text: text.trim(),
-        occurred_at: date.toISOString(), language: complaintLanguage, category: form.category,
+        ...(date ? {occurred_at: date.toISOString()} : {}), language: complaintLanguage, category: form.category,
         latitude: location?.latitude ?? null,
         longitude: location?.longitude ?? null,
         ...(validMobile ? {mobile: nationalMobile} : {}),

@@ -126,12 +126,16 @@ class ComplaintInput(BaseModel):
             raise ValueError('Provide a meaningful title, description and area')
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError('Provide both latitude and longitude')
-        if self.occurred_at.tzinfo is None:
-            raise ValueError('Incident time must include timezone')
-        if self.occurred_at > datetime.now(timezone.utc):
-            raise ValueError('Incident time cannot be in the future')
-        self.occurred_at = self.occurred_at.astimezone(timezone.utc)
         return self
+
+    @field_validator('occurred_at')
+    @classmethod
+    def validate_incident_time(cls, value):
+        if value.tzinfo is None:
+            raise ValueError('Incident time must include timezone')
+        if value > datetime.now(timezone.utc):
+            raise ValueError('Incident time cannot be in the future')
+        return value.astimezone(timezone.utc)
 
 class ReviewInput(BaseModel):
     status: Literal['Submitted', 'Under review', 'In progress', 'Resolved']
@@ -156,6 +160,7 @@ class ComplaintSuggestion(BaseModel):
 
 
 class ComplaintSubmission(ComplaintInput):
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     category: str | None = Field(default=None, max_length=32)
     mobile: str | None = Field(default=None, max_length=32)
 

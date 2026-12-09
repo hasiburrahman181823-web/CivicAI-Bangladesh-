@@ -13,13 +13,16 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 
+from backend.app.privacy import redact_contact
+from backend.ml_training.scripts.evaluate_external_banglapsg import read_rows
+
 
 BACKEND = Path(__file__).resolve().parents[2]
 PUBLIC = {"Road", "Water", "Waste", "Electricity"}
 
 
 def normalize(text):
-    return unicodedata.normalize("NFKC", text).casefold()
+    return unicodedata.normalize("NFKC", redact_contact(text)).casefold()
 
 
 def rows(path):
@@ -29,12 +32,14 @@ def rows(path):
 
 def prepare(directory):
     english = {row["row_id"]: row["english"] for row in rows(directory / "english_derived_rebuilt.csv")}
+    native = {str(index): text for index, text, _ in
+              read_rows(directory / "BanglaPSG-Grievance-Dataset.xlsx", "july")}
     splits = {"train": [], "test": []}
     for row in rows(directory / "banglish_derived.csv"):
         if row["split"] not in splits:
             continue
         category = row["category"] if row["category"] in PUBLIC else "Other"
-        for text in (row["banglish"], english.get(row["row_id"], "")):
+        for text in (row["banglish"], english.get(row["row_id"]), native.get(row["row_id"])):
             if text and text.strip():
                 splits[row["split"]].append((normalize(text), category, 1))
     splits["train"].extend((normalize(row["text"]), row["category"], 14)
@@ -45,7 +50,7 @@ def prepare(directory):
 def train(directory, output):
     splits = prepare(directory)
     texts, categories, weights = zip(*splits["train"], strict=True)
-    vectorizer = TfidfVectorizer(analyzer="char", ngram_range=(2, 4), max_features=1400,
+    vectorizer = TfidfVectorizer(analyzer="char", ngram_range=(2, 4), max_features=2300,
                                 min_df=2, sublinear_tf=True)
     features = vectorizer.fit_transform(texts)
     classifier = LogisticRegression(C=6, max_iter=750, random_state=42)

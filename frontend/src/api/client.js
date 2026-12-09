@@ -1,7 +1,7 @@
 export const API = import.meta.env.VITE_API_URL || '';
 export async function request(path, options={}) {
   const response = await fetch(API + '/api' + path, {
-    ...options, credentials:'include',
+    referrerPolicy:'same-origin', ...options, credentials:'include',
     headers:{...(options.body instanceof FormData ? {} : {'Content-Type':'application/json'}), ...options.headers}
   });
   let result;
@@ -9,7 +9,7 @@ export async function request(path, options={}) {
   catch { throw Object.assign(new Error('The server could not complete this request.'), {status: response.status}); }
   if (!response.ok) {
     const detail = typeof result?.detail === 'string' ? result.detail : 'Please check all required fields and the incident time.';
-    throw Object.assign(new Error(detail), {status: response.status});
+    throw Object.assign(new Error(detail), {status: response.status, fields: result?.fields});
   }
   return result;
 }

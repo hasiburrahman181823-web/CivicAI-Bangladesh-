@@ -921,3 +921,30 @@ def test_scope_model_rejects_unrelated_or_wrongly_categorized_text():
         ):
             suggestion = client.post("/api/analyze", json={"text": text, "category": category, "language": "Banglish"})
             assert suggestion.status_code == 422
+
+
+def test_guest_banglish_report_from_portal_without_optional_time():
+    limits.clear()
+    text = "basar samne restai moila pore ace"
+    data = payload(title=text, text=text, category="Waste", language="Banglish")
+    del data["occurred_at"]
+    headers = {"Origin": "https://testserver", "Sec-Fetch-Site": "same-origin"}
+    with TestClient(app, base_url="https://testserver") as client:
+        blocked = client.post("/api/complaints", headers={**headers, "Origin": "null"}, json=data)
+        assert blocked.status_code == 403
+        before = datetime.now(timezone.utc)
+        created = client.post("/api/complaints", headers=headers, json=data)
+        assert created.status_code == 200, created.text
+        report = created.json()
+        assert report["category"] == "Waste"
+        assert report["tracking_key"]
+        occurred = datetime.fromisoformat(report["occurred_at"]).replace(tzinfo=timezone.utc)
+        assert before <= occurred <= datetime.now(timezone.utc)
+        future = {**data, "occurred_at": (before + timedelta(days=1)).isoformat()}
+        for response in (
+            client.post("/api/complaints", headers=headers, json=future),
+            client.post("/api/complaints/with-evidence", headers=headers, data={"complaint": json.dumps(future)},
+                        files={"file": ("image.png", b"unused", "image/png")}),
+        ):
+            assert response.status_code == 422
+            assert response.json()["fields"][0]["field"].split(".")[-1] == "occurred_at"

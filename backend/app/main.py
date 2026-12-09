@@ -292,7 +292,7 @@ def create_with_evidence(request: Request, complaint: str = Form(max_length=1200
     try:
         data = ComplaintSubmission.model_validate_json(complaint)
     except ValidationError as error:
-        raise HTTPException(422, "Check the submitted fields") from error
+        raise RequestValidationError(error.errors()) from error
     return save_complaint(data, request, db, file)
 
 
