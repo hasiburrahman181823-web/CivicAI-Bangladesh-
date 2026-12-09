@@ -1,5 +1,5 @@
 import {draftRequest} from './draftStorage';
-import React, {lazy, Suspense, useEffect, useRef, useState} from 'react';
+import React, {lazy, Suspense, useEffect, useId, useRef, useState} from 'react';
 import {
   ArrowLeft, ArrowRight, Bot, CheckCircle2, ClipboardList, Construction,
   Download, Droplets, FileText, Info, MapPin, Moon, Paperclip, Search, ShieldCheck,
@@ -834,13 +834,27 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
   const [created, setCreated] = useState(false);
   const [pending, setPending] = useState(null);
   const [resent, setResent] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const fieldErrorId = useId();
   const heading = admin ? t.auth.adminSignIn : pending ? t.auth.verifyEmail : register ? t.auth.register : t.auth.signIn;
+  const signingUp = register && !pending;
+
+  function errorAttributes(field) {
+    return fieldErrors[field] ? {'aria-invalid': true, 'aria-describedby': fieldErrorId + field} : {};
+  }
+
+  function fieldMessage(field) {
+    return fieldErrors[field] && <span className="citizen-error citizen-field-error" id={fieldErrorId + field} role="alert">
+      {t.auth.registrationErrors[fieldErrors[field]]}
+    </span>;
+  }
 
   async function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     setBusy(true);
     setDetail(null);
+    setFieldErrors({});
     setCreated(false);
     try {
       if (pending) {
@@ -871,6 +885,20 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
       if (!admin && account.verification_required) setPending(account);
       else onLogin(account);
     } catch (problem) {
+      if (signingUp && problem.status === 422 && Array.isArray(problem.fields)) {
+        const errors = {};
+        for (const {field, type} of problem.fields) {
+          const key = field?.split('.').at(-1);
+          if (key === 'name') errors.name = type === 'string_too_long' ? 'nameTooLong' : 'name';
+          if (key === 'mobile') errors.mobile = 'mobile';
+          if (key === 'email') errors.identifier = type === 'string_too_long' ? 'emailTooLong' : 'email';
+          if (key === 'password') errors.password = type === 'string_too_long' ? 'passwordTooLong' : 'passwordTooShort';
+        }
+        if (Object.keys(errors).length) {
+          setFieldErrors(errors);
+          return;
+        }
+      }
       setDetail(problem);
     } finally {
       setBusy(false);
@@ -910,7 +938,11 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
 
   return <>
     {!admin && <h2 id="citizen-account-heading">{heading}</h2>}
-    <form key={pending?.challenge ?? (register ? 'register' : 'login')} className="citizen-form" onSubmit={submit}>
+    <form key={pending?.challenge ?? (register ? 'register' : 'login')} className="citizen-form" noValidate={signingUp}
+      onSubmit={submit} onInput={event => {
+        const field = event.target.name;
+        if (fieldErrors[field]) setFieldErrors(current => ({...current, [field]: undefined}));
+      }}>
       {pending ? <>
         <p>{t.auth.codeSent} <strong>{pending.email}</strong></p>
         <p>{t.auth.deliveryHelp}</p>
@@ -920,17 +952,22 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
         </label>
       </> : <>
         {register && <>
-          <label>{t.auth.name}<input name="name" autoComplete="name" required minLength={2} maxLength={100} disabled={busy}/></label>
+          <label>{t.auth.name}<input name="name" autoComplete="name" required minLength={2} maxLength={100} disabled={busy}
+            {...errorAttributes('name')}/>{fieldMessage('name')}</label>
           <label>{t.homeReport.mobile}<input name="mobile" type="tel" inputMode="tel" autoComplete="tel"
-            placeholder="01XXXXXXXXX" required maxLength={32} disabled={busy}/></label>
+            placeholder="01XXXXXXXXX" required maxLength={32} disabled={busy}
+            {...errorAttributes('mobile')}/>{fieldMessage('mobile')}</label>
         </>}
         <label>{admin || register ? t.auth.email : t.auth.emailOrMobile}
           <input name="identifier" type={admin || register ? 'email' : 'text'} autoComplete={register ? 'email' : 'username'}
-            autoCapitalize="none" spellCheck={false} required maxLength={254} disabled={busy}/>
+            autoCapitalize="none" spellCheck={false} required maxLength={254} disabled={busy}
+            {...errorAttributes('identifier')}/>
+          {fieldMessage('identifier')}
         </label>
         <label>{t.auth.password}
-          <input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={10} maxLength={128} required disabled={busy}/>
-          {register && <small>{t.auth.passwordHint}</small>}
+          <input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={10} maxLength={128} required disabled={busy}
+            {...errorAttributes('password')}/>
+          {fieldErrors.password ? fieldMessage('password') : register && <small>{t.auth.passwordHint}</small>}
         </label>
       </>}
       {hasLocalEmailPreview && (register || pending) && <p>
@@ -952,6 +989,7 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
         else setRegister(!register);
         setResent(false);
         setDetail(null);
+        setFieldErrors({});
         setCreated(false);
       }}>
         {pending ? t.auth.verificationBack : register ? t.auth.signIn : t.auth.register}

@@ -948,3 +948,15 @@ def test_guest_banglish_report_from_portal_without_optional_time():
         ):
             assert response.status_code == 422
             assert response.json()["fields"][0]["field"].split(".")[-1] == "occurred_at"
+
+
+def test_registration_returns_field_errors_without_echoing_input():
+    invalid = {"name": "X", "mobile": "12345000123", "email": "missing-domain@example",
+               "password": "secret-9"}
+    with TestClient(app) as client:
+        response = client.post("/api/auth/register", json=invalid)
+    assert response.status_code == 422
+    fields = response.json()["fields"]
+    assert {item["field"] for item in fields} == {"body.name", "body.mobile", "body.email", "body.password"}
+    assert all(set(item) == {"field", "type"} for item in fields)
+    assert all(invalid[key] not in response.text for key in ("mobile", "email", "password"))
