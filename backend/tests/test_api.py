@@ -867,14 +867,21 @@ def test_unavailable_signup_mail_does_not_create_an_account(monkeypatch):
 
 @pytest.mark.parametrize(("category", "description", "language"), [
     ("Road", "A large pothole has blocked traffic since yesterday", "English"),
+    ("Road", "Amader elakar rasta bhenge geche", "Banglish"),
     ("Water", "স্কুলের পাশে দীর্ঘদিন ধরে জলাবদ্ধতা", "Bangla"),
+    ("Water", "Mohollay pani ashe na tin din dhore", "Banglish"),
     ("Waste", "There is uncollected rubbish outside the market", "English"),
+    ("Waste", "বাজারের পাশে ডাস্টবিন উপচে পড়ছে", "Bangla"),
     ("Electricity", "Amader elakay bidyut nai tin din dhore", "Banglish"),
+    ("Electricity", "Amader elakay current ashe na kal theke", "Banglish"),
 ])
 def test_only_supported_report_categories_are_accepted(category, description, language):
     limits.clear()
     with TestClient(app) as client:
         data = payload(category=category, text=description, language=language)
+        suggestion = client.post("/api/analyze", json={"text": description, "language": language})
+        assert suggestion.status_code == 200, suggestion.text
+        assert suggestion.json()["category"] == category
         response = client.post("/api/complaints", json=data)
         assert response.status_code == 200
         assert response.json()["category"] == category
