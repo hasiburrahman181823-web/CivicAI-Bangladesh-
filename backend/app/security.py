@@ -183,6 +183,7 @@ def get_session(request, db, required=True):
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; "
+       "frame-src https://www.google.com; "
        "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 
 class RequestProtection:

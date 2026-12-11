@@ -5,6 +5,7 @@ RUN npm ci
 COPY index.html vite.config.js ./
 COPY frontend ./frontend
 COPY public ./public
+ARG VITE_GOOGLE_MAPS_EMBED_KEY
 RUN npm run build
 
 FROM python:3.11-slim
