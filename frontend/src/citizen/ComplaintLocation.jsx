@@ -2,11 +2,16 @@ import React, {useRef, useState} from 'react';
 import {LocateFixed, MapPin, Search, X} from 'lucide-react';
 import {BangladeshBasemap, bangladeshView, isMapped} from '../components/ReportMap';
 import {translateWorkspace} from '../workspaceLanguage';
+import {request} from '../api/client';
+
+function lookupLocation(mode, data, language, signal) {
+  return request('/location/' + mode, {method: 'POST', body: JSON.stringify({...data, language}), signal});
+}
 
 const googleEmbedKey = import.meta.env.VITE_GOOGLE_MAPS_EMBED_KEY?.trim();
 
 function googleMap(point) {
-  const q = Number.isFinite(point?.latitude) ? `${point.latitude},${point.longitude}` : (point?.address ? `${point.address}, Bangladesh` : 'Bangladesh');
+  const q = point ? `${point.latitude},${point.longitude}` : 'Bangladesh';
   if (googleEmbedKey) {
     const params = point ? {q, zoom: '17'} : {center: '23.8,90.2', zoom: '6'};
     return `https://www.google.com/maps/embed/v1/${point ? 'place' : 'view'}?${new URLSearchParams({key: googleEmbedKey, ...params})}`;
@@ -19,7 +24,7 @@ const words = {
     open: 'বাংলাদেশের মানচিত্র খুলুন', title: 'বাংলাদেশের মানচিত্র', close: 'বন্ধ করুন',
     search: 'এলাকা, রাস্তা বা স্থাপনা খুঁজুন', placeholder: 'যেমন মিরপুর ১০, ঢাকা',
     show: 'এখানে Google Maps দেখুন', use: 'এই অবস্থান ব্যবহার করুন', current: 'বর্তমান অবস্থান দেখুন',
-    help: 'জায়গার নাম বা ঠিকানা লিখে ম্যাপে দেখুন অথবা বর্তমান অবস্থান দেখুন।',
+    results: 'মিল পাওয়া ঠিকানা', help: 'জায়গার নাম লিখে ম্যাপে দেখুন অথবা বর্তমান অবস্থান বেছে নিন। ঠিকানা দেখে প্রয়োজন হলে ফর্মে সংশোধন করুন।',
     waiting: 'বর্তমান অবস্থান খোঁজা হচ্ছে…', searching: 'ঠিকানা খোঁজা হচ্ছে…', resolving: 'পিনের ঠিকানা খোঁজা হচ্ছে…',
     denied: 'লোকেশন ব্যবহারের অনুমতি দিন অথবা জায়গার নাম লিখে খুঁজুন।', unavailable: 'বর্তমান অবস্থান পাওয়া যায়নি। লোকেশন চালু করে আবার চেষ্টা করুন।',
     empty: 'বাংলাদেশে এই নামে জায়গা পাওয়া যায়নি। জেলা বা এলাকার নাম যোগ করে খুঁজুন।',
@@ -31,7 +36,7 @@ const words = {
     open: 'Open Bangladesh map', title: 'Bangladesh map', close: 'Close',
     search: 'Search an area, road or landmark', placeholder: 'e.g. Mirpur 10, Dhaka',
     show: 'Show Google Maps here', use: 'Use this location', current: 'Show my current location',
-    help: 'Enter a place name or address to show it on the map, or choose your current location.',
+    results: 'Matching addresses', help: 'Search for a place or show your current location. Check the mapped address and edit it in the form if needed.',
     waiting: 'Finding your current location…', searching: 'Searching for addresses…', resolving: 'Looking up the address for this pin…',
     denied: 'Allow location access or search for the place by name.', unavailable: 'Location unavailable. Turn on device location and try again.',
     empty: 'No place found in Bangladesh. Try adding the district or area.', failed: 'Address lookup is unavailable. Please try again.',
@@ -46,6 +51,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
   const [point, setPoint] = useState(null);
   const [showMap, setShowMap] = useState(false);
   const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
   const [status, setStatus] = useState('');
   const labels = words[language];
 
@@ -61,16 +67,29 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
     begin('');
     setPoint(location);
     setQuery(location ? '' : area);
+    setResults([]);
     setShowMap(Boolean(location));
     dialog.current.showModal();
   }
 
-  function search() {
+  async function search() {
     const term = query.trim();
-    begin('');
-    if (term.length === 1) { setStatus('short'); return; }
-    if (term) setPoint({address: term});
+    const signal = begin('');
     setShowMap(true);
+    if (!term) return;
+    setPoint(null);
+    setResults([]);
+    if (term.length < 2) { setStatus('short'); return; }
+    setStatus('searching');
+    try {
+      const matches = await lookupLocation('search', {query: term}, language, signal);
+      if (signal.aborted) return;
+      setResults(matches);
+      setPoint(matches[0] ?? null);
+      setStatus(matches.length ? '' : 'empty');
+    } catch {
+      if (!signal.aborted) setStatus('failed');
+    }
   }
 
   function locate() {
@@ -78,6 +97,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
     setShowMap(true);
     setQuery('');
     setPoint(null);
+    setResults([]);
     if (!navigator.geolocation) { setStatus('unavailable'); return; }
     navigator.geolocation.getCurrentPosition(({coords}) => {
       if (signal.aborted) return;
@@ -90,11 +110,19 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
     }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 0});
   }
 
-  function useLocation() {
+  async function useLocation() {
     if (!point) return;
-    const pin = Number.isFinite(point.latitude) && Number.isFinite(point.longitude) ? point : null;
-    onLocation(pin, point.address || area || undefined);
-    dialog.current.close();
+    const signal = begin('resolving');
+    try {
+      const {latitude, longitude} = point;
+      const address = point.address || (await lookupLocation('reverse', {latitude, longitude}, language, signal))[0]?.address;
+      if (signal.aborted) return;
+      if (!address) { setStatus('noAddress'); return; }
+      onLocation({latitude, longitude, address}, address);
+      dialog.current.close();
+    } catch {
+      if (!signal.aborted) setStatus('failed');
+    }
   }
 
   return <div className="citizen-complaint-location">
@@ -103,7 +131,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
       <button type="button" className="citizen-location-trigger" aria-label={labels.open}
         aria-haspopup="dialog" onClick={open} disabled={disabled}><MapPin size={19} aria-hidden="true"/></button>
       <input id="complaint-area" name="area" value={area} onChange={onChange}
-        placeholder={t.areaPlaceholder} maxLength={120} disabled={disabled}/>
+        placeholder={t.areaPlaceholder} maxLength={1000} disabled={disabled}/>
     </div>
     {location && <div className="citizen-location-selected">
       <small role="status">{labels.selected}</small>
@@ -115,9 +143,14 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
       <h2 id="complaint-map-title">{labels.title}</h2>
       <p>{labels.help}</p>
       <label htmlFor="map-place-search">{labels.search}</label>
-      <input id="map-place-search" type="search" value={query} maxLength={120} placeholder={labels.placeholder}
-        onChange={e => { begin(''); setQuery(e.target.value); setPoint(null); }}
+      <input id="map-place-search" type="search" value={query} maxLength={200} placeholder={labels.placeholder}
+        onChange={e => { begin(''); setQuery(e.target.value); setPoint(null); setResults([]); }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); search(); } }}/>
+      {results.length > 1 && <label>{labels.results}
+        <select value={results.indexOf(point)} onChange={e => setPoint(results[Number(e.target.value)])}>
+          {results.map((r, i) => <option key={i} value={i}>{r.address}</option>)}
+        </select>
+      </label>}
       <div className="citizen-map-surface">
         {showMap ? <iframe className="citizen-google-map" title="Google Maps" src={googleMap(point)} referrerPolicy="strict-origin" allowFullScreen/>
           : <svg viewBox={bangladeshView} role="img" aria-label={labels.title}>
@@ -132,6 +165,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
         <button type="button" className="citizen-button" onClick={locate} disabled={status === 'waiting'}><LocateFixed size={17}/>{labels.current}</button>
       </div>
       <p role="status">{labels[status]}</p>
+      <small>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a></small>
     </dialog>
   </div>;
 }

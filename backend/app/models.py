@@ -59,7 +59,7 @@ class Complaint(Base):
     owner_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     title: Mapped[str] = mapped_column(String(120))
     text: Mapped[str] = mapped_column(Text)
-    area: Mapped[str] = mapped_column(String(120))
+    area: Mapped[str] = mapped_column(String(1000))
     language: Mapped[str] = mapped_column(String(16))
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)

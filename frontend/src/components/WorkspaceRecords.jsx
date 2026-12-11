@@ -35,7 +35,7 @@ export function WorkspaceFilters({filters, setFilters}) {
   }
   return <div className="workspace-filters panel">
     <div className="workspace-filter-fields">
-      <label>{t('Filter by area')}<input name="area" value={filters.area} onChange={change} maxLength={120}/></label>
+      <label>{t('Filter by area')}<input name="area" value={filters.area} onChange={change} maxLength={1000}/></label>
       <label>{t('Incident from (Bangladesh time)')}<input name="start" type="date" value={filters.start} onChange={change}/></label>
       <label>{t('Incident through (Bangladesh time)')}<input name="end" type="date" value={filters.end} onChange={change}/></label>
       <button className="secondary" type="button" onClick={() => setFilters(emptyFilters)}

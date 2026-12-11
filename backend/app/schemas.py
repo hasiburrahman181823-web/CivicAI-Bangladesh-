@@ -106,7 +106,7 @@ class TrackingInput(BaseModel):
 class ComplaintInput(BaseModel):
     title: str = Field(min_length=5, max_length=120)
     text: str = Field(min_length=10, max_length=1000)
-    area: str = Field(min_length=2, max_length=120)
+    area: str = Field(min_length=2, max_length=1000)
     language: Literal['Bangla', 'English', 'Banglish'] = 'English'
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)

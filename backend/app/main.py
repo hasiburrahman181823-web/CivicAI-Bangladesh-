@@ -26,6 +26,7 @@ from .services.complaint_scope import PUBLIC_ISSUE_TERMS, UNSUPPORTED_CATEGORY, 
 from .ml.embeddings import load_encoder
 from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
 from .ml.intake import assess, load_intake_model
+from .routers.location import router as location_router
 from .routers.media import router as media_router
 from .routers.recovery import router as recovery_router
 from .routers.tickets import router as ticket_router
@@ -51,6 +52,13 @@ async def lifespan(app):
         if connection.dialect.name == "postgresql":
             connection.execute(text("SELECT pg_advisory_xact_lock(81726023)"))
         Base.metadata.create_all(connection)
+        if connection.dialect.name == "postgresql":
+            old_limit = connection.execute(text(
+                "SELECT character_maximum_length FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'complaints' AND column_name = 'area'"
+            )).scalar()
+            if old_limit is not None and old_limit < 1000:
+                connection.execute(text("ALTER TABLE complaints ALTER COLUMN area TYPE VARCHAR(1000)"))
         connection.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_complaints_owner_created ON complaints (owner_id, created_at DESC)"
         ))
@@ -73,6 +81,7 @@ app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS,
                    allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type"],
                    allow_credentials=True)
 app.add_middleware(RequestProtection)
+app.include_router(location_router)
 app.include_router(media_router)
 app.include_router(recovery_router)
 app.include_router(ticket_router)
@@ -339,7 +348,7 @@ def track(complaint_id: uuid.UUID, payload: TrackingInput, request: Request, db=
 
 def admin_filters(status: str = Query(default="", max_length=24),
                   category: str = Query(default="", max_length=32),
-                  area: str = Query(default="", max_length=120),
+                  area: str = Query(default="", max_length=1000),
                   after: datetime | None = None, before: datetime | None = None,
                   search: str = Query(default="", max_length=120), review_only: bool = False,
                   overdue: bool = False, urgent_review: bool = False, uncertain: bool = False):
