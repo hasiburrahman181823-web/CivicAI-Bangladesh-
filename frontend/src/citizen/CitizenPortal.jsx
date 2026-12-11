@@ -624,7 +624,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
           </label>
         </div>
         <ComplaintLocation t={t} language={language} area={form.area} onChange={change}
-          location={form.location} onLocation={location => setForm(current => ({...current, location}))} disabled={busy}/>
+          location={form.location} onLocation={(location, address) => setForm(current => ({...current, location, area: address ?? current.area}))} disabled={busy}/>
       </details>
       {error && <p className="citizen-error" role="alert">{typeof error === 'string' ? report[error] || t[error] : (evidence && evidenceFeedback(error, language)) || errorCopy(t, error, 'report')}</p>}
       <button className="citizen-button citizen-submit" type="submit" value="submit" disabled={busy || isPreview || checkingSession}>

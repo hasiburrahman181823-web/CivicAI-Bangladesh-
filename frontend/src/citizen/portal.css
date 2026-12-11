@@ -397,6 +397,10 @@ body { margin: 0; }
 .citizen-current-location { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .citizen-map-dialog { width: min(530px, calc(100% - 28px)); color: var(--ink); }
 .citizen-map-dialog h2 { padding-inline-end: 38px; }
+.citizen-map-dialog #map-place-search, .citizen-map-dialog select { width: 100%; margin: 5px 0 8px; }
+.citizen-map-dialog .citizen-map-actions { gap: 8px; }
+.citizen-map-dialog .citizen-map-actions button { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+.citizen-map-dialog .citizen-pin-address { margin: 6px 0 10px; overflow-wrap: anywhere; }
 .citizen-map-surface { margin-block: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); }
 .citizen-map-surface svg { display: block; width: 100%; height: min(42dvh, 320px); }
 .citizen-google-map { display: block; width: 100%; height: clamp(200px, 42dvh, 320px); border: 0; border-radius: 6px; }
