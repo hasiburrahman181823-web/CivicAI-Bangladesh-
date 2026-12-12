@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .predict import ARTIFACTS
+from .visual_triage import EXTRA_PROMPTS, features as triage_vectors
 
 PROMPTS = {
     "Road": (
@@ -41,6 +42,8 @@ PROMPTS = {
     ),
 }
 
+PROMPTS.update(EXTRA_PROMPTS)
+
 MATCH_MARGIN = 0.018
 MIN_SIMILARITY = 0.21
 slot = BoundedSemaphore(1)
@@ -73,7 +76,7 @@ def classifier():
     if not path.is_file():
         raise ModelUnavailable("Evidence model weights are missing")
     features = np.load(Path(__file__).with_name("evidence-prompts.npy"), allow_pickle=False)
-    return session(path), features
+    return session(path), np.vstack((features, triage_vectors()[:sum(map(len, EXTRA_PROMPTS.values()))]))
 
 
 def label_frame(image):

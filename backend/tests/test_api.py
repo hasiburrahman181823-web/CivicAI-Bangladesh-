@@ -24,6 +24,54 @@ from backend.app.services import notifications
 from backend.app.ml import evidence_match
 from backend.app.security import JWT_SECRET, SESSION_AUDIENCE, SESSION_ISSUER
 
+
+def test_emergency_routing_and_private_cluster_tracking(monkeypatch):
+    limits.clear()
+    report = payload(text="The market building is on fire and residents are trapped", area="Intake fixture market")
+    with TestClient(app) as client:
+        officer_email = "intake-routing@example.org"
+        with SessionLocal() as db:
+            db.add(User(email=officer_email, password_hash="unused", role="admin"))
+            db.commit()
+        monkeypatch.setenv("CIVICAI_DEPARTMENT_OFFICERS", json.dumps({"Fire": officer_email}))
+        monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "true")
+        monkeypatch.setattr(notifications, "channels", lambda: ["email"])
+        first = client.post("/api/complaints", json=report)
+        assert first.status_code == 200, first.text
+        parent = first.json()
+        assert parent["category"] == "Fire" and parent["priority"] == "High"
+        assert parent["analysis"]["emergency"] and parent["analysis"]["summary"]
+        second = client.post("/api/complaints", json=report)
+        assert second.status_code == 200, second.text
+        child = second.json()
+        assert child["grouped"] and parent["id"] != child["id"]
+        with SessionLocal() as db:
+            assert db.get(TicketAssignment, parent["id"]).department == "Fire service liaison"
+            assert db.scalar(select(TicketNotice).where(TicketNotice.complaint_id == parent["id"], TicketNotice.kind == "emergency"))
+            for notice in db.scalars(select(TicketNotice).where(TicketNotice.complaint_id.in_([parent["id"], child["id"]]))):
+                db.delete(notice)
+            db.get(Complaint, parent["id"]).status = "In progress"
+            db.commit()
+        track = "/api/track/" + child["id"]
+        assert client.post(track, json={"tracking_key":parent["tracking_key"]}).status_code == 404
+        tracked = client.post(track, json={"tracking_key":child["tracking_key"]}).json()
+        assert tracked["status"] == "In progress" and parent["id"] not in tracked.values()
+        assert client.get("/api/admin/civic-intelligence").status_code in (401,403)
+
+
+def test_intake_moderation_negation_and_dialect():
+    limits.clear()
+    with TestClient(app) as client:
+        def preview(text):
+            return client.post("/api/analyze",json={"text":text,"language":"English"})
+        assert preview("There is no gas leak in the gas pipe.").json()["emergency"] is False
+        assert preview("The gas pipe has a gas leak outside our school.").json()["emergency"] is True
+        assert preview("The road is damaged, fuck you").status_code == 422
+        translated = client.post("/api/language/standard-bangla",json={"text":"আমাগো এলাকায় পানি নাই","language":"Bangla"})
+        import unicodedata
+        assert unicodedata.normalize("NFC", translated.json()["text"]) == unicodedata.normalize("NFC", "আমাদের এলাকায় পানি নেই")
+
+
 def payload(**changes):
     return {'title': 'Water supply issue', 'text': 'No water near the school for three days', 'area': 'Mirpur 10', 'language': 'English', 'mobile': '01700001234', 'occurred_at': (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat(), **changes}
 

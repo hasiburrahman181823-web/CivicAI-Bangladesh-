@@ -69,13 +69,11 @@ DIRECTED_ABUSE = re.compile(r"\byou (?:worthless bastard|disgusting scum)\b|ত�
 
 
 def summarize(text, title):
-    if len(text) <= 260:
-        return text
     sentences = [part.strip() for part in re.split(r"(?<=[.!?।])\s*|\n+", text) if part.strip()]
     words = set(title.casefold().split())
     ranked = sorted(enumerate(sentences),
                     key=lambda pair: (len(words.intersection(pair[1].casefold().split())), -pair[0]), reverse=True)
-    selected = sorted(ranked[:2])
+    selected = sorted(ranked[:2]) or [(0, text)]
     summary = " ".join(sentence for _, sentence in selected)
     if len(summary) > 260:
         excerpt = summary[:258].rsplit(" ", 1)[0]

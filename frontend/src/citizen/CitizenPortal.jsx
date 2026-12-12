@@ -10,6 +10,8 @@ import {complaintCategoryFeedback, evidenceAccept, evidenceFeedback, validEviden
 import {TicketActivity} from '../components/TicketActivity';
 import {AdminPasswordRecovery, FirstAdminSetup, PasswordRecovery, RecoveryCode, recoveryLabel} from './AccountRecovery';
 import {PublicDashboard} from './PublicDashboard';
+import {CivicAssistant} from '../components/CivicIntelligence';
+import {MediaTools} from '../components/ModelTools';
 import {copy} from './copy';
 import {ComplaintLocation} from './ComplaintLocation';
 import {detectComplaintLanguage} from './detectComplaintLanguage';
@@ -30,6 +32,10 @@ function errorCopy(t, problem, context) {
   const mismatch = complaintCategoryFeedback(problem, t === copy.bn ? 'bn' : 'en');
   if (mismatch) return mismatch;
   if (problem.message === 'Describe an issue in a supported complaint category') return t.outsideCategory;
+  if (problem.message === 'Remove directed abuse and describe the incident') return t === copy.bn
+    ? 'ঘটনার বিবরণ রাখুন এবং ব্যক্তিগত গালিগালাজ সরান।' : 'Remove directed abuse and describe the incident.';
+  if (problem.message === 'Remove advertising or repeated spam before submitting') return t === copy.bn
+    ? 'বিজ্ঞাপন বা একই কথার পুনরাবৃত্তি সরিয়ে সমস্যাটি লিখুন।' : 'Remove advertising or repeated spam and describe the issue.';
   if (problem.status === 429) return t.rateLimited;
   if (!problem.status || problem.status >= 500 || problem.status < 400) return t.serviceUnavailable;
   if (context === 'track') return t.trackMissing;
@@ -314,6 +320,7 @@ export function CitizenPortal() {
         </section>}
       </main>
 
+      {!admin && !isPreview && !showingRecovery && <CivicAssistant language={language} t={t} TrackingForm={TrackingForm}/>}
       <footer className="citizen-footer">
         <div className="citizen-container citizen-footer-inner">
           <Brand t={t}/>
@@ -352,7 +359,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
   const [action, setAction] = useState(null);
   const [error, setError] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
-  const [needsCategory, setNeedsCategory] = useState(false);
+  const [translation, setTranslation] = useState(null);
   const [evidence, setEvidence] = useState(null);
   const [draftStatus, setDraftStatus] = useState('');
   const draftKey = session?.email ?? 'guest';
@@ -389,7 +396,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
           setEvidence(draft.evidence || null);
           if (fileInput.current) fileInput.current.value = '';
           setSuggestion(null);
-          setNeedsCategory(false);
+          setTranslation(null);
           setError(null);
         }
         setDraftStatus(draft ? 'loaded' : 'missing');
@@ -402,7 +409,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
   }
   const fileInput = useRef(null);
   const receiptHeading = useRef(null);
-  const categoryInput = useRef(null);
   const suggestionFeedback = useRef(null);
   const suggestedCategory = suggestion?.category;
   const busy = action !== null;
@@ -423,9 +429,9 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
     const {name, value} = event.target;
     setForm(current => ({...current, [name]: value}));
     setError(null);
+    if (name === 'text' || name === 'language') setTranslation(null);
     if (name === 'category') {
       setSuggestion(null);
-      setNeedsCategory(false);
     } else if (name === 'text' || name === 'language') {
       setSuggestion(current => current?.analysis ? {category: current.category} : current);
     }
@@ -434,29 +440,26 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
   async function getSuggestion() {
     if (isPreview || busy) return;
     const {category} = form;
-    if (!issueCategories.includes(category)) {
-      setNeedsCategory(true);
-      categoryInput.current?.focus();
+    const text = form.text.trim();
+    if (text.length < 5) {
+      if (category) setSuggestion({category});
+      else setError('shortReport');
       return;
     }
-    setSuggestion({category});
-    setNeedsCategory(false);
-    const text = form.text.trim();
-    // Category guidance is available immediately. The analysis API also accepts a description.
-    if (text.length < 5) return;
-
+    setError(null);
     setAction('suggest');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
       const analysis = await request('/analyze', {
         method: 'POST',
-        body: JSON.stringify({text, language: complaintLanguage, category}),
+        body: JSON.stringify({text, language: complaintLanguage, category: category || null}),
         signal: controller.signal,
       });
-      setSuggestion({category, analysis});
-    } catch {
-      // Keep the category guidance available when the description cannot be analyzed.
+      setSuggestion({category: analysis.category, analysis});
+    } catch (failure) {
+      setSuggestion(null);
+      setError(failure);
     } finally {
       clearTimeout(timeout);
       setAction(null);
@@ -491,7 +494,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       const fallbackArea = location ? report.pinnedArea : report.unspecifiedArea;
       const complaint = JSON.stringify({
         title, area: area.trim().length >= 2 ? area.trim() : fallbackArea, text: text.trim(),
-        ...(date ? {occurred_at: date.toISOString()} : {}), language: complaintLanguage, category: form.category,
+        ...(date ? {occurred_at: date.toISOString()} : {}), language: complaintLanguage, category: form.category || null,
         latitude: location?.latitude ?? null,
         longitude: location?.longitude ?? null,
         ...(validMobile ? {mobile: nationalMobile} : {}),
@@ -509,7 +512,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       setEvidence(null);
       setForm(emptyForm);
       setSuggestion(null);
-      setNeedsCategory(false);
+      setTranslation(null);
     } catch (problem) {
       if (problem.message === 'A Bangladesh mobile number is required for guest complaints') {
         onExpired();
@@ -558,14 +561,13 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       {draftStatus && <small role="status">{draftWords[draftStatus]}</small>}
       <div className="citizen-description">
         <label>{t.complaintCategory}
-          <select ref={categoryInput} name="category" value={form.category} onChange={change} disabled={busy} required
-            aria-invalid={needsCategory || undefined}
-            aria-describedby={needsCategory ? 'complaint-category-error' : undefined}>
-            <option value="">{t.chooseComplaintCategory}</option>
+          <select name="category" value={form.category} onChange={change} disabled={busy}>
+            <option value="">{language==='bn'?'বর্ণনা থেকে নির্ধারণ করুন':'Detect from description'}</option>
+            {['Safety','Gas','Fire'].map((value,i)=><option value={value} key={value}>{language==='bn'?['জননিরাপত্তা','গ্যাস','অগ্নিকাণ্ড'][i]:value}</option>)}
             {t.issues.map(([label], index) => <option key={issueCategories[index]} value={issueCategories[index]}>{label}</option>)}
           </select>
         </label>
-        {needsCategory && <p id="complaint-category-error" className="citizen-error" role="alert">{report.suggestionCategory}</p>}
+        
         <label htmlFor="complaint-description">{t.details}</label>
         <div className="citizen-description-box">
           <textarea id="complaint-description" name="text" value={form.text} onChange={change}
@@ -578,6 +580,16 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
             <small className="citizen-counter">{number.format(form.text.length)} / {number.format(1000)}</small>
           </div>
         </div>
+        {!isPreview && <><MediaTools language={complaintLanguage} uiLanguage={language} imageAvailable={false}
+          onTranscript={text=>change({target:{name:'text',value:text.slice(0,1000)}})}/>
+          <button type="button" className="citizen-text-button" disabled={busy || form.text.trim().length<2} onClick={async()=>{
+            setAction('translate');
+            try { const response=await request('/language/standard-bangla',{method:'POST',body:JSON.stringify({text:form.text,language:complaintLanguage})}); setTranslation(response.text); }
+            catch (failure){setError(failure);} finally{setAction(null);}
+          }}>{language==='bn'?'প্রমিত বাংলায় দেখুন':'Preview in standard Bangla'}</button>
+          {translation && <div><p>{translation}</p><button type="button" className="citizen-text-button" disabled={busy || translation.length>1000}
+            onClick={()=>{setForm(current=>({...current,text:translation,language:'Bangla'}));setSuggestion(null);setTranslation(null);}}>
+            {language==='bn'?'এই লেখা ব্যবহার করুন':'Use this text'}</button></div>}</>}
         <div className="citizen-suggestion-feedback" id="complaint-suggestion" ref={suggestionFeedback} aria-live="polite">
           {suggestion && <TriageSuggestion category={suggestedCategory} guidance={report.categoryAdvice[suggestedCategory]}
             result={suggestion.analysis} t={t} language={language} number={number}/>}
@@ -648,6 +660,9 @@ function TriageSuggestion({result, category = result?.category, guidance, t, lan
         <div><dt>{translate('Priority score')}</dt><dd>{number.format(result.score)} / {number.format(100)}</dd></div>
       </>}
     </dl>
+    {result?.department && <p>{result.department[language==='bn'?'bn':'en']}</p>}
+    {result?.summary && <p>{result.summary}</p>}
+    {result?.emergency && <strong>{language==='bn'?'জরুরি পর্যালোচনা':'Emergency review'}</strong>}
     {guidance && <p>{guidance}</p>}
     {result && <>
       <details>

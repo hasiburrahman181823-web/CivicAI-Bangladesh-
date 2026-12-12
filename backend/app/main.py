@@ -27,6 +27,8 @@ from .ml.embeddings import load_encoder
 from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
 from .ml.intake import assess, load_intake_model
 from .routers.location import router as location_router
+from .routers.civic_ai import router as civic_ai_router
+from .services.civic_triage import category_hint, normalize_report, triage, route_and_link, evidence_assessment
 from .routers.media import router as media_router
 from .routers.recovery import router as recovery_router
 from .routers.tickets import router as ticket_router
@@ -82,6 +84,7 @@ app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS,
                    allow_credentials=True)
 app.add_middleware(RequestProtection)
 app.include_router(location_router)
+app.include_router(civic_ai_router)
 app.include_router(media_router)
 app.include_router(recovery_router)
 app.include_router(ticket_router)
@@ -267,17 +270,23 @@ def logout(request: Request, response: Response, db=Depends(get_db)):
 @app.post('/api/analyze')
 def analysis(data: ComplaintSuggestion, request: Request):
     throttle(request, 'analyze', 10)
-    return analyze_public_complaint(redact_contact(data.text), data.language, selected=data.category)
+    result = analyze_public_complaint(redact_contact(data.text), data.language, selected=data.category)
+    review = result.pop("assessment")
+    return {**result, "department":review["department"],"summary":review["summary"],"emergency":review["emergency"]}
 
 def analyze_public_complaint(text, language, *, selected=None, occurred_at=None):
-    category = public_category(text, selected)
+    normalized = normalize_report(text)
+    explicit = category_hint(text) or category_hint(normalized)
+    category = explicit if explicit and selected in (None, explicit) else public_category(text, selected)
+    if category is None and normalized != text and selected in (None, *PUBLIC_ISSUE_TERMS):
+        category = public_category(normalized, selected)
     if category is None:
         alternative = public_category(text) if selected in PUBLIC_ISSUE_TERMS else None
         if alternative is not None:
             raise HTTPException(422, f"Complaint text appears to describe {alternative}. Check the category or description")
         raise HTTPException(422, UNSUPPORTED_CATEGORY)
     result = analyze(text, text_model, language)
-    category = public_category(text, selected, result["category"]) or category
+    category = explicit if explicit and selected in (None, explicit) else (public_category(text, selected, result["category"]) or category)
     if result["category"] != category:
         result["category"] = category
         result["keywords"] = []
@@ -287,7 +296,7 @@ def analyze_public_complaint(text, language, *, selected=None, occurred_at=None)
             result["models"]["category"]["policy_override"] = category
     if occurred_at is not None:
         result["forecast"] = predict_forecast(category, occurred_at)
-    return result
+    return triage(text, result, text[:120])
 
 
 @app.post('/api/complaints')
@@ -314,16 +323,17 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         throttle(request, "submit-guest-mobile", 3, identity=data.mobile)
     data = redact_input(data)
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
-    media = prepare_evidence(file) if file is not None else None
+    provenance = {}
+    media = prepare_evidence(file, provenance) if file is not None else None
     if media is not None:
-        check_evidence_category(*media, result["category"])
+        extent = check_evidence_category(*media, result["category"])
+        result["assessment"]["evidence"] = {**evidence_assessment(db, media, result["category"]), **provenance,
+                                             "severity":extent or "uncertain"}
     tracking_key = secrets.token_urlsafe(24)
-    result["assessment"] = assess(data.title, data.text, result["category"], result["priority"])
     item = Complaint(id=str(uuid.uuid4()), tracking_hash=hashlib.sha256(tracking_key.encode()).hexdigest(),
                      owner_id=user.id if user else None, **data.model_dump(exclude={"mobile", "category"}),
                      category=result["category"], priority=result["priority"], score=result["score"], analysis=result)
-    db.add(item)
-    db.flush()
+    route_and_link(db, item)
     db.add(seal_intake(item, data.mobile, request))
     db.add(TicketEvent(complaint_id=item.id, status=item.status, created_at=item.created_at))
     evidence = evidence_record(item.id, *media) if media else None
@@ -331,7 +341,10 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         db.add(evidence)
     db.commit()
     response = serialize(item)
+    response.pop("duplicate_of", None)
+    response["grouped"] = bool(item.duplicate_of)
     response["analysis"] = {key: value for key, value in result.items() if key != "assessment"}
+    response["analysis"].update(department=result["assessment"]["department"], emergency=result["assessment"]["emergency"], summary=result["assessment"]["summary"])
     if evidence is not None:
         response["evidence"] = evidence_json(evidence)
     return {**response, "tracking_key": tracking_key}
@@ -344,7 +357,9 @@ def track(complaint_id: uuid.UUID, payload: TrackingInput, request: Request, db=
     good_key = secrets.compare_digest(item.tracking_hash if item else "0"*64, key)
     if not item or not good_key:
         raise HTTPException(404, "Complaint or tracking key not found")
-    return {key: getattr(item,key) for key in ("id","title","category","priority","status","created_at")}
+    root = db.get(Complaint,item.duplicate_of) if item.duplicate_of else None
+    return {**{key:getattr(item,key) for key in ("id","title","category","priority","created_at")},
+            "status":root.status if root else item.status}
 
 def admin_filters(status: str = Query(default="", max_length=24),
                   category: str = Query(default="", max_length=32),

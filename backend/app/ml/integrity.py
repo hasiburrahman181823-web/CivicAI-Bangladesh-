@@ -20,6 +20,13 @@ def verify_artifacts(root):
     if expected and not hmac.compare_digest(expected,hashlib.sha256(raw).hexdigest()):
         raise RuntimeError("The model integrity manifest failed verification.")
     entries = json.loads(raw)
+    language_manifest = Path(__file__).with_name("language-release.json")
+    if language_manifest.exists():
+        extras = json.loads(language_manifest.read_text())
+        for name, digest in extras.items():
+            if name.split("/")[0] not in {"whisper", "english-bangla"}:
+                raise RuntimeError("Unexpected language model path")
+            entries.setdefault(name, digest)
     for name, digest in entries.items():
         path = root / name
         if Path(name).is_absolute() or not path.resolve().is_relative_to(root.resolve()) or not path.is_file():

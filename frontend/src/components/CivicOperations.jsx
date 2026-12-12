@@ -3,7 +3,7 @@ import {request} from '../api/client';
 import {useWorkspaceLanguage} from '../workspaceLanguage';
 import './civicOperations.css';
 
-export const reviewCategories = ['Electricity', 'Food', 'Gas', 'Health', 'Road', 'Safety', 'Waste', 'Water', 'Other'];
+export const reviewCategories = ['Electricity', 'Food', 'Gas', 'Health', 'Road', 'Safety', 'Fire', 'Waste', 'Water', 'Other'];
 const priorities = ['Low', 'Medium', 'High', 'Critical'];
 
 export function WardReport({language, admin = false, onOverdue}) {

@@ -9,7 +9,8 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 from ..models import TicketEvidence, TicketVideoEvidence
-from ..ml.evidence_match import PROMPTS, evidence_decision, slot
+from ..ml.evidence_match import PROMPTS, evidence_decision, slot, classifier, normalize, MEAN, STD
+from ..ml.visual_triage import extent
 
 logger = logging.getLogger(__name__)
 
@@ -24,13 +25,22 @@ VIDEO_TYPES = {"mp4": "video/mp4", "webm": "video/webm"}
 MEDIA_EXTENSIONS = {"image/jpeg": "jpg", "video/mp4": "mp4", "video/webm": "webm"}
 
 
-def sanitize_image(blob):
+def sanitize_image(blob, provenance=None):
     if len(blob) > MAX_IMAGE_SIZE:
         raise HTTPException(413, "Evidence images must be at most 2 MB")
     try:
         with Image.open(io.BytesIO(blob), formats=("JPEG", "PNG", "WEBP")) as original:
             if original.width * original.height > 12_000_000 or getattr(original, "n_frames", 1) != 1:
                 raise ValueError("Unsupported image")
+            if provenance is not None:
+                metadata = original.getexif()
+                software = str(metadata.get(305, "")).casefold()
+                if any(editor in software for editor in ("photoshop", "gimp", "lightroom", "stable diffusion")):
+                    provenance["origin_signal"] = "editing software declared"
+                elif metadata.get(271) and metadata.get(272):
+                    provenance["origin_signal"] = "camera information declared"
+                else:
+                    provenance["origin_signal"] = "no camera information"
             original.thumbnail((1600, 1600))
             image = ImageOps.exif_transpose(original).convert("RGB")
             output = io.BytesIO()
@@ -108,14 +118,14 @@ def sanitize_video(blob, container):
         raise HTTPException(422, "Upload a playable MP4, MOV or WebM video") from error
 
 
-def prepare_evidence(file):
+def prepare_evidence(file, provenance=None):
     blob = file.file.read(MAX_VIDEO_SIZE + 1)
     if len(blob) > MAX_VIDEO_SIZE:
         raise HTTPException(413, "Evidence videos must be at most 12 MB")
     container = video_container(blob)
     if container:
         return sanitize_video(blob, container), VIDEO_TYPES[container]
-    return sanitize_image(blob), "image/jpeg"
+    return sanitize_image(blob, provenance), "image/jpeg"
 
 
 def evidence_frames(content, content_type):
@@ -160,7 +170,15 @@ def check_evidence_category(content, content_type, category):
     finally:
         slot.release()
     if decision == "match":
-        return
+        if content_type != "image/jpeg" or not slot.acquire(blocking=False):
+            return "uncertain"
+        try:
+            with Image.open(io.BytesIO(content)) as image:
+                return extent(image, classifier, normalize, MEAN, STD)
+        except (RuntimeError, OSError):
+            return "uncertain"
+        finally:
+            slot.release()
     if decision in PROMPTS and decision != "unrelated":
         raise HTTPException(422, f"Evidence appears to show {decision}. Choose a matching category or replace the file")
     if decision == "unrelated":

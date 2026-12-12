@@ -37,7 +37,9 @@ def queue_assignment_notices(db, assignment):
         return
     now = datetime.now(timezone.utc)
     for channel in channels():
-        db.add(TicketNotice(complaint_id=assignment.complaint_id, kind="assigned",
+        complaint = db.get(Complaint, assignment.complaint_id)
+        emergency = complaint and (complaint.analysis or {}).get("assessment", {}).get("emergency")
+        db.add(TicketNotice(complaint_id=assignment.complaint_id, kind="emergency" if emergency else "assigned",
                             channel=channel, officer_id=assignment.officer_id,
                             response_due_at=assignment.response_due_at, send_after=now))
         if os.getenv("TICKET_SUPERVISOR_EMAIL", "").strip():
@@ -67,7 +69,7 @@ def utc(value):
 
 
 def recipient(db, notice, assignment):
-    if notice.kind == "assigned":
+    if notice.kind in {"assigned","emergency"}:
         person = db.get(User, assignment.officer_id)
     else:
         email = os.getenv("TICKET_SUPERVISOR_EMAIL", "").strip().lower()
@@ -105,7 +107,7 @@ def dispatch_notice(db, notice, now):
     email = recipient(db, notice, assignment)
     if not email:
         return "unconfigured"
-    subject = "CivicAI ticket overdue" if overdue else "CivicAI ticket assigned"
+    subject = "CivicAI emergency review" if notice.kind == "emergency" else ("CivicAI ticket overdue" if overdue else "CivicAI ticket assigned")
     message = f"{subject}: {item.id}. Open CivicAI's staff workspace to review."
     if notice.channel == "sms":
         if not send_sms(email, message):
