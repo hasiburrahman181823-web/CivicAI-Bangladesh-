@@ -21,7 +21,7 @@ function googleMap(point) {
 
 const words = {
   bn: {
-    open: 'বাংলাদেশের মানচিত্র খুলুন', title: 'বাংলাদেশের মানচিত্র', close: 'বন্ধ করুন',
+    open: 'ঢাকা জেলার মানচিত্র খুলুন', title: 'ঢাকা জেলার মানচিত্র', close: 'বন্ধ করুন',
     search: 'এলাকা, রাস্তা বা স্থাপনা খুঁজুন', placeholder: 'যেমন মিরপুর ১০, ঢাকা',
     show: 'এখানে Google Maps দেখুন', use: 'এই অবস্থান ব্যবহার করুন', current: 'বর্তমান অবস্থান দেখুন',
     results: 'মিল পাওয়া ঠিকানা', help: 'জায়গার নাম লিখে ম্যাপে দেখুন অথবা বর্তমান অবস্থান বেছে নিন। ঠিকানা দেখে প্রয়োজন হলে ফর্মে সংশোধন করুন।',
@@ -30,18 +30,18 @@ const words = {
     empty: 'বাংলাদেশে এই নামে জায়গা পাওয়া যায়নি। জেলা বা এলাকার নাম যোগ করে খুঁজুন।',
     failed: 'ঠিকানা খোঁজার সেবা সাড়া দেয়নি। আবার চেষ্টা করুন।', short: 'জায়গার নাম অন্তত দুই অক্ষরে লিখুন।',
     noAddress: 'এই পিনের ঠিকানা পাওয়া যায়নি। কাছের রাস্তা বা স্থাপনার নাম লিখে খুঁজুন।',
-    outside: 'এই অবস্থান বাংলাদেশের বাইরে।', selected: 'অভিযোগে অবস্থান যোগ হয়েছে।', clear: 'পিন সরান',
+    outside: 'শুধু ঢাকা জেলার অবস্থান গ্রহণ করা হয়।', selected: 'অভিযোগে অবস্থান যোগ হয়েছে।', clear: 'পিন সরান',
   },
   en: {
-    open: 'Open Bangladesh map', title: 'Bangladesh map', close: 'Close',
+    open: 'Open Dhaka map', title: 'Dhaka district map', close: 'Close',
     search: 'Search an area, road or landmark', placeholder: 'e.g. Mirpur 10, Dhaka',
     show: 'Show Google Maps here', use: 'Use this location', current: 'Show my current location',
     results: 'Matching addresses', help: 'Search for a place or show your current location. Check the mapped address and edit it in the form if needed.',
     waiting: 'Finding your current location…', searching: 'Searching for addresses…', resolving: 'Looking up the address for this pin…',
     denied: 'Allow location access or search for the place by name.', unavailable: 'Location unavailable. Turn on device location and try again.',
-    empty: 'No place found in Bangladesh. Try adding the district or area.', failed: 'Address lookup is unavailable. Please try again.',
+    empty: 'No place found in Dhaka district. Try adding an area or landmark.', failed: 'Address lookup is unavailable. Please try again.',
     short: 'Enter at least two characters to search.', noAddress: 'No mapped address for this pin. Search for a nearby road or landmark.',
-    outside: 'This location is outside Bangladesh.', selected: 'Location added to your complaint.', clear: 'Remove pin',
+    outside: 'Only locations within Dhaka district are accepted.', selected: 'Location added to your complaint.', clear: 'Remove pin',
   },
 };
 
@@ -117,7 +117,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
       const {latitude, longitude} = point;
       const address = point.address || (await lookupLocation('reverse', {latitude, longitude}, language, signal))[0]?.address;
       if (signal.aborted) return;
-      if (!address) { setStatus('noAddress'); return; }
+      if (!address) { setStatus('outside'); return; }
       onLocation({latitude, longitude, address}, address);
       dialog.current.close();
     } catch {
@@ -133,6 +133,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
       <input id="complaint-area" name="area" value={area} onChange={onChange}
         placeholder={t.areaPlaceholder} maxLength={1000} disabled={disabled}/>
     </div>
+    <small>{language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। ঠিকানায় ঢাকা লিখুন বা মানচিত্র থেকে স্থান নির্বাচন করুন।' : 'Only Dhaka district complaints are accepted. Include Dhaka in the address or select a place on the map.'}</small>
     {location && <div className="citizen-location-selected">
       <small role="status">{labels.selected}</small>
       <button type="button" className="citizen-text-button" onClick={() => onLocation(null)} disabled={disabled}>{labels.clear}</button>

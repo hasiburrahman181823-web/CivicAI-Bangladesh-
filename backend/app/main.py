@@ -26,7 +26,7 @@ from .services.complaint_scope import PUBLIC_ISSUE_TERMS, UNSUPPORTED_CATEGORY, 
 from .ml.embeddings import load_encoder
 from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
 from .ml.intake import assess, load_intake_model
-from .routers.location import router as location_router
+from .routers.location import router as location_router, in_dhaka_district
 from .routers.civic_ai import router as civic_ai_router
 from .services.civic_triage import category_hint, normalize_report, triage, route_and_link, evidence_assessment
 from .routers.media import router as media_router
@@ -321,6 +321,11 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         raise HTTPException(422, "A Bangladesh mobile number is required for guest complaints")
     if not user:
         throttle(request, "submit-guest-mobile", 3, identity=data.mobile)
+    if data.latitude is not None:
+        if not in_dhaka_district(data.latitude, data.longitude):
+            raise HTTPException(422, "Only complaints within Dhaka district are accepted")
+    elif not re.search(r"(?:^|,)\s*(?:Dhaka|ঢাকা)(?:\s*,\s*(?:Bangladesh|বাংলাদেশ))?\s*$", data.area, re.I):
+        raise HTTPException(422, "Only complaints within Dhaka district are accepted. Add Dhaka to the area or select a map pin")
     data = redact_input(data)
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
     provenance = {}

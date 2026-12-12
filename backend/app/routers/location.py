@@ -66,6 +66,15 @@ def formatted(db, row, language):
     return {"latitude": row["lat"], "longitude": row["lon"], "address": address}
 
 
+def in_dhaka_district(latitude, longitude, db=None):
+    if db is None:
+        with closing(connect()) as index:
+            return in_dhaka_district(latitude, longitude, index)
+    locality = nearest(db, "locality", latitude, longitude, 5000)
+    return bool(locality and locality["context"] and
+                locality["context"].split(",", 1)[0].strip().casefold() == "dhaka")
+
+
 @router.post("/search")
 def search(body: Search, request: Request):
     throttle(request, "location_lookup", 45)
@@ -82,6 +91,8 @@ def search(body: Search, request: Request):
                 WHERE names MATCH ? ORDER BY rank LIMIT 45""", (expression,))
             for row in rows:
                 place = formatted(db, row, body.language)
+                if not in_dhaka_district(place["latitude"], place["longitude"], db):
+                    continue
                 searchable = " ".join([place["address"], row["name"], row["en"], row["bn"]]).casefold()
                 name = (row["en"] or row["name"]).casefold()
                 score = sum(w in searchable for w in wanted)
@@ -97,6 +108,8 @@ def search(body: Search, request: Request):
 def reverse(body: Position, request: Request):
     throttle(request, "location_lookup", 45)
     with closing(connect()) as db:
+        if not in_dhaka_district(body.latitude, body.longitude, db):
+            return []
         row = nearest(db, "nearby", body.latitude, body.longitude, 70)
         if row is None:
             row = nearest(db, "locality", body.latitude, body.longitude, 5000)
