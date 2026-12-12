@@ -236,7 +236,12 @@ export function CitizenPortal() {
         <div hidden={dashboard || tracking || profile || admin || showingRecovery}>
           <section className="citizen-hero">
             <div className="citizen-hero-photo" aria-hidden="true">
-              <img src="/civicai-help-desk.webp" width="1536" height="1024" alt="" fetchPriority={route === '#home' || !route ? 'high' : 'auto'}/>
+              <svg viewBox="0 0 1536 1024" preserveAspectRatio="xMaxYMin slice" role="presentation">
+                <image href="/civicai-help-desk.webp" width="1536" height="1024"/>
+                <rect x="1138" y="315" width="193" height="31" rx="15" fill="#007f61"/>
+                <text x="1152" y="336" fill="#f7c646" fontSize="17">✳</text>
+                <text x="1172" y="335" fill="white" fontSize="15" fontWeight="700" fontFamily="Noto Sans Bengali, sans-serif">২৪ ঘণ্টা অনলাইন সেবা</text>
+              </svg>
             </div>
             <div className="citizen-hero-waves" aria-hidden="true"/>
             <div className="citizen-container citizen-hero-inner">
@@ -884,6 +889,10 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
         return;
       }
       const identifier = String(fields.get('identifier')).trim();
+      if (register && (!/^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@gmail\.com$/i.test(identifier) || identifier.includes('..'))) {
+        setFieldErrors({identifier: 'email'});
+        return;
+      }
       if (register && hasLocalEmailPreview && !identifier.toLowerCase().endsWith('@example.org')) {
         setDetail({message: 'Preview requires an example.org address'});
         return;
@@ -975,6 +984,7 @@ function AccountForm({t, admin = false, onLogin, forgot}) {
         </>}
         <label>{admin || register ? t.auth.email : t.auth.emailOrMobile}
           <input name="identifier" type={admin || register ? 'email' : 'text'} autoComplete={register ? 'email' : 'username'}
+            pattern={register ? '[a-zA-Z0-9][a-zA-Z0-9._%+\\-]*@gmail\\.com' : undefined}
             autoCapitalize="none" spellCheck={false} required maxLength={254} disabled={busy}
             {...errorAttributes('identifier')}/>
           {fieldMessage('identifier')}

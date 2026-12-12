@@ -97,12 +97,10 @@ body { margin: 0; }
   pointer-events: none;
 }
 
-.citizen-hero-photo img {
+.citizen-hero-photo svg {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: right top;
 }
 
 .citizen-hero-waves, .citizen-hero-waves::after {

@@ -60,7 +60,10 @@ class Registration(Credentials):
     @field_validator("email")
     @classmethod
     def clean_citizen_email(cls, value):
-        return normalize_citizen_email(value)
+        email = normalize_citizen_email(value)
+        if not email.endswith('@gmail.com'):
+            raise ValueError('Use an address ending in @gmail.com')
+        return email
 
     @field_validator("name")
     @classmethod
