@@ -31,6 +31,10 @@ def standardize(value, language):
         prefix = metadata.get("target_prefix")
         args = {"target_prefix":[[prefix] for _ in parts]} if prefix else {}
         output = model.translate_batch(encoded, beam_size=2, max_decoding_length=320, **args)
-        return " ".join(tokenizer.decode(s.hypotheses[0][1:] if prefix else s.hypotheses[0]) for s in output)
+        translations = []
+        for sentence in output:
+            pieces = sentence.hypotheses[0][1:] if prefix else sentence.hypotheses[0]
+            translations.append("".join(pieces).replace("▁", " ").strip())
+        return " ".join(translations)
     finally:
         slot.release()
