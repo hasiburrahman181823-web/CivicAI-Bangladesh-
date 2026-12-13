@@ -6,12 +6,11 @@ import {
   Sparkles, Sun, Trash2, UserRound, X, Zap,
 } from 'lucide-react';
 import {request} from '../api/client';
-import {complaintCategoryFeedback, evidenceAccept, evidenceFeedback, validEvidence} from '../api/evidence';
+import {complaintCategoryFeedback, evidenceFeedback, photoAccept, validPhoto} from '../api/evidence';
 import {TicketActivity} from '../components/TicketActivity';
 import {AdminPasswordRecovery, FirstAdminSetup, PasswordRecovery, RecoveryCode, recoveryLabel} from './AccountRecovery';
 import {PublicDashboard} from './PublicDashboard';
 import {CivicAssistant} from '../components/CivicIntelligence';
-import {MediaTools} from '../components/ModelTools';
 import {copy} from './copy';
 import {ComplaintLocation} from './ComplaintLocation';
 import {detectComplaintLanguage} from './detectComplaintLanguage';
@@ -369,7 +368,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
   const [action, setAction] = useState(null);
   const [error, setError] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
-  const [translation, setTranslation] = useState(null);
   const [evidence, setEvidence] = useState(null);
   const [draftStatus, setDraftStatus] = useState('');
   const draftKey = session?.email ?? 'guest';
@@ -406,7 +404,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
           setEvidence(draft.evidence || null);
           if (fileInput.current) fileInput.current.value = '';
           setSuggestion(null);
-          setTranslation(null);
+          
           setError(null);
         }
         setDraftStatus(draft ? 'loaded' : 'missing');
@@ -439,7 +437,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
     const {name, value} = event.target;
     setForm(current => ({...current, [name]: value, ...(name === 'area' ? {location: null} : {})}));
     setError(null);
-    if (name === 'text' || name === 'language') setTranslation(null);
     if (name === 'category') {
       setSuggestion(null);
     } else if (name === 'text' || name === 'language') {
@@ -497,7 +494,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       setError('mobileError');
       return;
     }
-    if (evidence && !validEvidence(evidence)) {
+    if (evidence && !validPhoto(evidence)) {
       setError('evidenceError');
       return;
     }
@@ -526,7 +523,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       setEvidence(null);
       setForm(emptyForm);
       setSuggestion(null);
-      setTranslation(null);
+      
     } catch (problem) {
       if (problem.message === 'A Bangladesh mobile number is required for guest complaints') {
         onExpired();
@@ -594,16 +591,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
             <small className="citizen-counter">{number.format(form.text.length)} / {number.format(1000)}</small>
           </div>
         </div>
-        {!isPreview && <><MediaTools language={complaintLanguage} uiLanguage={language} imageAvailable={false}
-          onTranscript={text=>change({target:{name:'text',value:text.slice(0,1000)}})}/>
-          <button type="button" className="citizen-text-button" disabled={busy || form.text.trim().length<2} onClick={async()=>{
-            setAction('translate');
-            try { const response=await request('/language/standard-bangla',{method:'POST',body:JSON.stringify({text:form.text,language:complaintLanguage})}); setTranslation(response.text); }
-            catch (failure){setError(failure);} finally{setAction(null);}
-          }}>{language==='bn'?'প্রমিত বাংলায় দেখুন':'Preview in standard Bangla'}</button>
-          {translation && <div><p>{translation}</p><button type="button" className="citizen-text-button" disabled={busy || translation.length>1000}
-            onClick={()=>{setForm(current=>({...current,text:translation,language:'Bangla'}));setSuggestion(null);setTranslation(null);}}>
-            {language==='bn'?'এই লেখা ব্যবহার করুন':'Use this text'}</button></div>}</>}
         <div className="citizen-suggestion-feedback" id="complaint-suggestion" ref={suggestionFeedback} aria-live="polite">
           {suggestion && <TriageSuggestion category={suggestedCategory} guidance={report.categoryAdvice[suggestedCategory]}
             result={suggestion.analysis} t={t} language={language} number={number}/>}
@@ -622,11 +609,11 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       <div className="citizen-evidence-field">
         <label className="citizen-evidence-control">
           <Paperclip size={17} aria-hidden="true"/><span>{evidence?.name || report.evidence} {!evidence && <span className="citizen-field-qualifier">({t.optional})</span>}</span>
-          <input ref={fileInput} type="file" accept={evidenceAccept} disabled={busy || isPreview}
+          <input ref={fileInput} type="file" accept={photoAccept} disabled={busy || isPreview}
             aria-label={report.evidence} aria-describedby="evidence-help" onChange={event => {
               const file = event.target.files[0];
               setEvidence(file || null);
-              setError(file && !validEvidence(file) ? 'evidenceError' : null);
+              setError(file && !validPhoto(file) ? 'evidenceError' : null);
             }}/>
         </label>
         {evidence && <button type="button" className="citizen-remove-evidence" aria-label={report.removeEvidence}

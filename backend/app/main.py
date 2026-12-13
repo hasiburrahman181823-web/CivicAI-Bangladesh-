@@ -327,6 +327,8 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
     provenance = {}
     media = prepare_evidence(file, provenance) if file is not None else None
+    if media is not None and media[1] != 'image/jpeg':
+        raise HTTPException(422, 'Only photos are accepted for new complaints')
     if media is not None:
         extent = check_evidence_category(*media, result["category"])
         result["assessment"]["evidence"] = {**evidence_assessment(db, media, result["category"]), **provenance,

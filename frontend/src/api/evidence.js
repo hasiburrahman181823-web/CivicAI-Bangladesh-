@@ -2,6 +2,11 @@ const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const megabyte = 1024 * 1024;
 
+export const photoAccept = [...photoTypes, '.jpg', '.jpeg', '.png', '.webp'].join(',');
+export function validPhoto(file) {
+  return (photoTypes.includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)) && file.size > 0 && file.size <= 2 * megabyte;
+}
+
 export const evidenceAccept = [...photoTypes, ...videoTypes, '.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.webm'].join(',');
 
 export function validEvidence(file) {
@@ -39,6 +44,9 @@ export function evidenceFeedback(error, language) {
   if (message.startsWith('Evidence videos must be at most 30 seconds')) return bn
     ? 'ভিডিওটি ৩০ সেকেন্ডের মধ্যে ছোট করে আবার দিন।'
     : 'Trim the video to 30 seconds or less and upload it again.';
+  if (message.startsWith('Only photos are accepted for new complaints')) return bn
+    ? 'শুধু JPEG, PNG বা WebP ছবি দিন (সর্বোচ্চ ২ MB)।'
+    : 'Only JPEG, PNG or WebP photos up to 2 MB are accepted.';
   if (error.status === 413 || /^(Upload a valid|Upload a playable)/.test(message)) return bn
     ? 'খোলা যায় এমন JPEG, PNG বা WebP ছবি (সর্বোচ্চ ২ MB), অথবা MP4, MOV বা WebM ভিডিও (সর্বোচ্চ ১২ MB) দিন।'
     : 'Use a readable JPEG, PNG or WebP image up to 2 MB, or an MP4, MOV or WebM video up to 12 MB.';
