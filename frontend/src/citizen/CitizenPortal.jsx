@@ -82,7 +82,7 @@ function HeroOverview({t, language, headingRef, show}) {
   }, [show]);
 
   return <div className="citizen-hero-copy">
-    <div className="citizen-service"><span aria-hidden="true"/><span>{t.service}</span><i aria-hidden="true"/><span>{labels.serviceDetail}</span></div>
+    <div className="citizen-service"><span>{t.service}</span><i aria-hidden="true"/><span>{labels.serviceDetail}</span></div>
     <h1 tabIndex={-1} ref={headingRef}>{t.heading[0]} <em>{t.heading[1]}</em></h1>
     <p>{t.intro}</p>
     <div className="citizen-hero-links">

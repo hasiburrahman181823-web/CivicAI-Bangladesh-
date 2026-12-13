@@ -128,7 +128,6 @@ body { margin: 0; }
 .citizen-hero-inner { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(26px, 3vw, 44px); align-items: start; padding-block: var(--hero-top-padding) 38px; }
 .citizen-hero-copy { min-width: 0; padding-block-start: calc(var(--hero-photo-height) - var(--hero-top-padding) - 34px); }
 .citizen-service { display: inline-flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; min-height: 33px; padding: 5px 12px; border: 1px solid #b4efc878; border-radius: 999px; color: #edfff6; background: #15463aeb; font-size: 13px; font-weight: 650; }
-.citizen-service span:first-child { width: 8px; height: 8px; border-radius: 50%; background: #66d5ae; box-shadow: 0 0 0 3px #8be0bc20; }
 .citizen-service i { height: 12px; border-inline-start: 1px solid #a9e3c380; }
 .citizen-hero-copy h1 { margin-top: 21px; font-size: clamp(43px, 4.35vw, 62px); line-height: 1.04; letter-spacing: -.045em; color: #fff; font-weight: 800; }
 .citizen-hero-copy h1 em { display: block; font-style: normal; color: #99e7cc; }

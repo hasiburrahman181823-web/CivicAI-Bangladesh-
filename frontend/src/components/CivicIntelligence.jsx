@@ -9,26 +9,26 @@ const intents = {
 };
 const answers = {
   track:['Use your tracking ID and private key below.','নিচে ট্র্যাকিং আইডি ও ব্যক্তিগত চাবি দিয়ে অগ্রগতি দেখুন।'],
-  proof:['You can attach a relevant photo (up to 2 MB) or a video (up to 12 MB and 30 seconds). Describe what the evidence shows.','সংশ্লিষ্ট ছবি (২ MB পর্যন্ত) অথবা ভিডিও (১২ MB ও ৩০ সেকেন্ড পর্যন্ত) যোগ করতে পারেন। তাতে কী দেখা যাচ্ছে লিখুন।'],
+  proof:['You can attach a relevant JPEG, PNG or WebP photo up to 2 MB. Describe what the photo shows.','JPEG, PNG বা WebP ছবি ২ MB পর্যন্ত যোগ করতে পারেন। ছবিতে কী দেখা যাচ্ছে লিখুন।'],
   submit:['Describe what happened and where. Select automatic category or choose one. Guests enter a Bangladesh mobile number. Save the tracking ID and private key after submitting.','কী ঘটেছে এবং কোথায় ঘটেছে লিখুন। ক্যাটাগরি স্বয়ংক্রিয় রাখতে বা বেছে নিতে পারেন। অতিথি হলে বাংলাদেশি মোবাইল নম্বর দিন। জমা দেওয়ার পর ট্র্যাকিং আইডি ও চাবি রাখুন।'],
   location:['Open the map pin beside the area field. Search for a place or show your current location, then choose “Use this location”.','এলাকার ঘরের পাশে ম্যাপ পিন খুলুন। জায়গা খুঁজে বা বর্তমান অবস্থান দেখে “এই অবস্থান ব্যবহার করুন” চাপুন।'],
   other:['I can help with submitting a complaint, evidence, location or tracking. Which would you like?','অভিযোগ জমা, প্রমাণ, লোকেশন বা টিকিটের অগ্রগতি নিয়ে জানতে পারেন। কোনটিতে সাহায্য লাগবে?'],
 };
 
 export function CivicAssistant({language, TrackingForm, t}) {
-  const bn=language==='bn', [question,setQuestion]=useState(''), [history,setHistory]=useState([]);
-  const last=history.at(-1)?.intent;
+  const bn=language==='bn', [question,setQuestion]=useState(''), [reply,setReply]=useState(null);
+  const last=reply?.intent;
   function ask(e) {
     e.preventDefault();
     const value=question.trim();
     if (!value) return;
     const intent=Object.keys(intents).find(key=>intents[key].test(value)) ||
       (/how|কীভাবে|কিভাবে|kamne/i.test(value) && last==='track' ? 'track' : 'other');
-    setHistory(h=>[...h.slice(-5),{value,intent}]); setQuestion('');
+    setReply({value,intent}); setQuestion('');
   }
   return <details className="citizen-card citizen-container" style={{marginBlock:'1rem',padding:'1rem'}}>
     <summary>{bn?'নাগরিক সহকারী':'Civic assistant'}</summary>
-    <div aria-live="polite">{history.map(({value,intent},i)=><div key={i}><strong>{value}</strong><p>{answers[intent][bn?1:0]}</p></div>)}</div>
+    <div aria-live="polite" aria-atomic="true">{reply && <div><strong>{reply.value}</strong><p>{answers[reply.intent][bn?1:0]}</p></div>}</div>
     {last==='track' && <TrackingForm t={t}/>}
     <form className="citizen-form" onSubmit={ask}><label>{bn?'কী জানতে চান?':'What would you like to know?'}
       <input value={question} maxLength={240} onChange={e=>setQuestion(e.target.value)} placeholder={bn?'যেমন, আমার অভিযোগের অবস্থা কী?':'e.g. How do I track my complaint?'}/></label>
