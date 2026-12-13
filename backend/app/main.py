@@ -321,11 +321,8 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         raise HTTPException(422, "A Bangladesh mobile number is required for guest complaints")
     if not user:
         throttle(request, "submit-guest-mobile", 3, identity=data.mobile)
-    if data.latitude is not None:
-        if not in_dhaka_district(data.latitude, data.longitude):
-            raise HTTPException(422, "Only complaints within Dhaka district are accepted")
-    elif not re.search(r"(?:^|,)\s*(?:Dhaka|ঢাকা)(?:\s*,\s*(?:Bangladesh|বাংলাদেশ))?\s*$", data.area, re.I):
-        raise HTTPException(422, "Only complaints within Dhaka district are accepted. Add Dhaka to the area or select a map pin")
+    if data.latitude is None or not in_dhaka_district(data.latitude, data.longitude):
+        raise HTTPException(422, "Only mapped locations within Dhaka district are accepted. Select a Dhaka map pin")
     data = redact_input(data)
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
     provenance = {}

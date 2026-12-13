@@ -133,7 +133,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
       <input id="complaint-area" name="area" value={area} onChange={onChange}
         placeholder={t.areaPlaceholder} maxLength={1000} disabled={disabled}/>
     </div>
-    <small>{language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। ঠিকানায় ঢাকা লিখুন বা মানচিত্র থেকে স্থান নির্বাচন করুন।' : 'Only Dhaka district complaints are accepted. Include Dhaka in the address or select a place on the map.'}</small>
+    <small>{language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। মানচিত্র থেকে ঢাকা জেলার স্থান নির্বাচন করুন।' : 'Only Dhaka district complaints are accepted. Select a place on the Dhaka map.'}</small>
     {location && <div className="citizen-location-selected">
       <small role="status">{labels.selected}</small>
       <button type="button" className="citizen-text-button" onClick={() => onLocation(null)} disabled={disabled}>{labels.clear}</button>

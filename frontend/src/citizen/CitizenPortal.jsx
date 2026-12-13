@@ -36,9 +36,9 @@ function errorCopy(t, problem, context) {
     ? 'ঘটনার বিবরণ রাখুন এবং ব্যক্তিগত গালিগালাজ সরান।' : 'Remove directed abuse and describe the incident.';
   if (problem.message === 'Remove advertising or repeated spam before submitting') return t === copy.bn
     ? 'বিজ্ঞাপন বা একই কথার পুনরাবৃত্তি সরিয়ে সমস্যাটি লিখুন।' : 'Remove advertising or repeated spam and describe the issue.';
-  if (problem.message?.startsWith('Only complaints within Dhaka district are accepted')) return t === copy.bn
-    ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। ঠিকানায় ঢাকা লিখুন অথবা মানচিত্রে ঢাকা জেলার স্থান নির্বাচন করুন।'
-    : 'Only complaints within Dhaka district are accepted. Enter an address ending in Dhaka or select a Dhaka map pin.';
+  if (problem.message?.startsWith('Only mapped locations within Dhaka district are accepted')) return t === copy.bn
+    ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। মানচিত্রে ঢাকা জেলার স্থান নির্বাচন করুন।'
+    : 'Only complaints within Dhaka district are accepted. Select a Dhaka map pin.';
   if (problem.status === 429) return t.rateLimited;
   if (!problem.status || problem.status >= 500 || problem.status < 400) return t.serviceUnavailable;
   if (context === 'track') return t.trackMissing;
@@ -437,7 +437,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
 
   function change(event) {
     const {name, value} = event.target;
-    setForm(current => ({...current, [name]: value}));
+    setForm(current => ({...current, [name]: value, ...(name === 'area' ? {location: null} : {})}));
     setError(null);
     if (name === 'text' || name === 'language') setTranslation(null);
     if (name === 'category') {
@@ -484,7 +484,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
       setError('shortReport');
       return;
     }
-    if (!location && !/(?:^|,)\s*(?:Dhaka|ঢাকা)(?:\s*,\s*(?:Bangladesh|বাংলাদেশ))?\s*$/i.test(area.trim())) {
+    if (!location) {
       setError('dhakaOnly');
       return;
     }
@@ -652,7 +652,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
         <ComplaintLocation t={t} language={language} area={form.area} onChange={change}
           location={form.location} onLocation={(location, address) => setForm(current => ({...current, location, area: address ?? current.area}))} disabled={busy}/>
       </details>
-      {error && <p className="citizen-error" role="alert">{error === 'dhakaOnly' ? (language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। ঠিকানায় ঢাকা লিখুন অথবা মানচিত্রে ঢাকা জেলার স্থান নির্বাচন করুন।' : 'Only complaints within Dhaka district are accepted. Enter an address ending in Dhaka or select a Dhaka map pin.') : typeof error === 'string' ? report[error] || t[error] : (evidence && evidenceFeedback(error, language)) || errorCopy(t, error, 'report')}</p>}
+      {error && <p className="citizen-error" role="alert">{error === 'dhakaOnly' ? (language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। মানচিত্রে ঢাকা জেলার স্থান নির্বাচন করুন।' : 'Only complaints within Dhaka district are accepted. Select a Dhaka map pin.') : typeof error === 'string' ? report[error] || t[error] : (evidence && evidenceFeedback(error, language)) || errorCopy(t, error, 'report')}</p>}
       <button className="citizen-button citizen-submit" type="submit" value="submit" disabled={busy || isPreview || checkingSession}>
         <Sparkles size={18} aria-hidden="true"/><span>{action === 'submit' ? (evidence ? report.uploading : t.sending) : report.submit}</span>
       </button>
