@@ -25,11 +25,17 @@ from backend.app.ml import evidence_match
 from backend.app.security import JWT_SECRET, SESSION_AUDIENCE, SESSION_ISSUER
 
 
+@pytest.fixture(autouse=True)
+def mapped_dhaka_fixture(monkeypatch):
+    """Use a known Dhaka pin for API tests without the deployment address index."""
+    monkeypatch.setattr("backend.app.main.in_dhaka_district", lambda latitude, longitude: True)
+
+
 def test_emergency_routing_and_private_cluster_tracking(monkeypatch):
     limits.clear()
     report = payload(text="The market building is on fire and residents are trapped", area="Intake fixture market")
     with TestClient(app) as client:
-        officer_email = "intake-routing@example.org"
+        officer_email = "intake-routing@gmail.com"
         with SessionLocal() as db:
             db.add(User(email=officer_email, password_hash="unused", role="admin"))
             db.commit()
@@ -73,14 +79,14 @@ def test_intake_moderation_negation_and_dialect():
 
 
 def payload(**changes):
-    return {'title': 'Water supply issue', 'text': 'No water near the school for three days', 'area': 'Mirpur 10', 'language': 'English', 'mobile': '01700001234', 'occurred_at': (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat(), **changes}
+    return {'title': 'Water supply issue', 'text': 'No water near the school for three days', 'area': 'Mirpur 10, Dhaka', 'latitude': 23.81, 'longitude': 90.37, 'language': 'English', 'mobile': '01700001234', 'occurred_at': (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat(), **changes}
 
 
 _test_mobiles = itertools.count(20000000)
 
 
 def verification_email(monkeypatch, outbox):
-    monkeypatch.setattr(citizen_identity, "mail_settings", lambda: ("test", "test", "test@example.org"))
+    monkeypatch.setattr(citizen_identity, "mail_settings", lambda: ("test", "test", "test@gmail.com"))
     monkeypatch.setattr(citizen_identity, "deliver_email", lambda _, email, subject, body: outbox.append(
         (email, re.search(r"\b[0-9]{6}\b", body).group())
     ))
@@ -105,7 +111,7 @@ def register_citizen(client, credentials):
 
 def test_urgent_review_filter_includes_high_severity_without_changing_priority():
     limits.clear()
-    staff = {"email": "urgent-review@example.org", "password": "test-urgent-review-1234"}
+    staff = {"email": "urgent-review@gmail.com", "password": "test-urgent-review-1234"}
     with TestClient(app) as admin:
         with SessionLocal() as db:
             db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
@@ -131,8 +137,8 @@ def test_urgent_review_filter_includes_high_severity_without_changing_priority()
 
 def test_assignment_deadline_resolution_proof_and_owner_reopen():
     limits.clear()
-    staff = {"email": "workflow-officer@example.org", "password": "test-workflow-officer-1234"}
-    owner = {"email": "workflow-citizen@example.org", "password": "test-workflow-citizen-1234"}
+    staff = {"email": "workflow-officer@gmail.com", "password": "test-workflow-officer-1234"}
+    owner = {"email": "workflow-citizen@gmail.com", "password": "test-workflow-citizen-1234"}
     with TestClient(app) as citizen, TestClient(app) as admin:
         with SessionLocal() as db:
             db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
@@ -189,8 +195,8 @@ def test_assignment_deadline_resolution_proof_and_owner_reopen():
 
 def test_assignment_and_deadline_notifications_are_dispatched_once(monkeypatch):
     limits.clear()
-    officer = {"email": "notice-officer@example.org", "password": "notification-staff-password"}
-    supervisor = "notice-supervisor@example.org"
+    officer = {"email": "notice-officer@gmail.com", "password": "notification-staff-password"}
+    supervisor = "notice-supervisor@gmail.com"
     delivered = []
     monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "false")
     with TestClient(app) as admin:
@@ -202,7 +208,7 @@ def test_assignment_and_deadline_notifications_are_dispatched_once(monkeypatch):
         monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "true")
         monkeypatch.setenv("TICKET_SUPERVISOR_EMAIL", supervisor)
         monkeypatch.setattr(notifications, "channels", lambda: ["email", "sms"])
-        monkeypatch.setattr(notifications, "mail_settings", lambda: ("brevo", "test", "no-reply@example.org"))
+        monkeypatch.setattr(notifications, "mail_settings", lambda: ("brevo", "test", "no-reply@gmail.com"))
         monkeypatch.setattr(notifications, "deliver_email",
                             lambda _, to, subject, body: delivered.append(("email", to, subject, body)))
         monkeypatch.setattr(notifications, "send_sms",
@@ -250,7 +256,7 @@ def test_assignment_and_deadline_notifications_are_dispatched_once(monkeypatch):
 def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers(monkeypatch):
     monkeypatch.setattr(evidence_match, "label_frame", lambda frame: "Water")
     limits.clear()
-    staff = {"email": "evidence-review@example.org", "password": "test-evidence-review-password"}
+    staff = {"email": "evidence-review@gmail.com", "password": "test-evidence-review-password"}
     image = io.BytesIO()
     Image.new("RGB", (16, 16), "green").save(image, "PNG")
     clip = io.BytesIO()
@@ -281,9 +287,13 @@ def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers(
             db.commit()
         assert admin.post("/api/auth/admin/login", json=staff).status_code == 200
 
+        valid_video = guest.post(endpoint, data={"complaint": json.dumps(payload())},
+                                 files={"file": ("proof.mp4", clip.getvalue(), "video/mp4")})
+        assert valid_video.status_code == 422
+        assert valid_video.json()["detail"] == "Only photos are accepted for new complaints"
+
         for name, supplied, original, stored in (
             ("proof.png", "image/png", image.getvalue(), "image/jpeg"),
-            ("proof.mp4", "video/mp4", clip.getvalue(), "video/mp4"),
         ):
             response = guest.post(endpoint, data={"complaint": json.dumps(payload())},
                                   files={"file": (name, original, supplied)})
@@ -302,7 +312,7 @@ def test_guest_uploads_are_committed_with_complaints_and_available_to_reviewers(
             assert downloaded.headers["cache-control"] == "no-store"
             assert len(downloaded.content) == proof["size"]
             assert b"private fixture metadata" not in downloaded.content
-        assert guest.get("/api/public/summary").json()["total"] == before + 2
+        assert guest.get("/api/public/summary").json()["total"] == before + 1
 
 
 @pytest.mark.parametrize(("label", "error_prefix"), [
@@ -343,7 +353,7 @@ def test_report_explains_category_description_mismatch():
 
 def test_guest_mobile_encryption_and_audited_contact_access(monkeypatch):
     limits.clear()
-    staff = {"email": "contact-reviewer@example.org", "password": "test-contact-review-456"}
+    staff = {"email": "contact-reviewer@gmail.com", "password": "test-contact-review-456"}
     with TestClient(app) as client:
         assert client.post("/api/complaints", json=payload(mobile=None)).status_code == 422
         assert client.post("/api/complaints", json=payload(mobile="01234")).status_code == 422
@@ -379,9 +389,9 @@ def test_guest_mobile_encryption_and_audited_contact_access(monkeypatch):
 
 def test_ticket_ownership_evidence_updates_and_legacy_password(monkeypatch):
     limits.clear()
-    owner = {"email": "ticket-owner@example.org", "password": "পুরনো-পাসওয়ার্ড" * 7}
-    other = {"email": "ticket-other@example.org", "password": "test-ticket-other-456"}
-    staff = {"email": "ticket-admin@example.org", "password": "test-ticket-admin-456"}
+    owner = {"email": "ticket-owner@gmail.com", "password": "পুরনো-পাসওয়ার্ড" * 7}
+    other = {"email": "ticket-other@gmail.com", "password": "test-ticket-other-456"}
+    staff = {"email": "ticket-admin@gmail.com", "password": "test-ticket-admin-456"}
     with TestClient(app) as client, TestClient(app) as outsider, TestClient(app) as reviewer:
         with SessionLocal() as db:
             db.add(User(email=owner["email"], password_hash=PasswordHasher().hash(owner["password"])))
@@ -420,7 +430,7 @@ def test_ticket_ownership_evidence_updates_and_legacy_password(monkeypatch):
         assert outsider.post("/api/auth/login", json=other).status_code == 200
         assert outsider.get(path).status_code == 404 and outsider.get(evidence_url).status_code == 404
         assert outsider.post(path + "/messages", json={"body": "Unauthorized reply"}).status_code == 404
-        assert client.post(path + "/messages", json={"body": "The leak spread. Contact me@example.org."}).status_code == 201
+        assert client.post(path + "/messages", json={"body": "The leak spread. Contact me@gmail.com."}).status_code == 201
         assert reviewer.post("/api/auth/admin/login", json=staff).status_code == 200
         assert reviewer.post(path + "/messages", json={"body": "An inspection is being arranged."}).status_code == 201
         assert reviewer.patch("/api/admin/complaints/" + created.json()["id"], json={
@@ -428,7 +438,7 @@ def test_ticket_ownership_evidence_updates_and_legacy_password(monkeypatch):
         }).status_code == 200
         ticket = client.get(path).json()
         assert [event["status"] for event in ticket["history"]] == ["Submitted", "In progress"]
-        assert "me@example.org" not in str(ticket["messages"]) and "intake" not in ticket
+        assert "me@gmail.com" not in str(ticket["messages"]) and "intake" not in ticket
         assert {item["kind"] for item in client.get("/api/auth/me/updates").json()} == {"reply", "In progress"}
         assert outsider.get("/api/auth/me/updates").json() == []
 
@@ -468,14 +478,14 @@ def test_admin_authorization_and_audit():
     limits.clear()
     with TestClient(app) as client:
         assert client.get('/api/admin/complaints').status_code == 401
-        register_citizen(client, {'email':'citizen@example.org','password':'test-password-123'})
-        assert client.post('/api/auth/login',json={'email':'citizen@example.org','password':'test-password-123'}).status_code == 200
+        register_citizen(client, {'email':'citizen@gmail.com','password':'test-password-123'})
+        assert client.post('/api/auth/login',json={'email':'citizen@gmail.com','password':'test-password-123'}).status_code == 200
         assert client.get('/api/admin/complaints').status_code == 403
         assert client.get('/api/admin/audit').status_code == 403
         with SessionLocal() as db:
-            db.add(User(email='admin@example.org',password_hash=hasher.hash('test-admin-password'),role='admin'))
+            db.add(User(email='admin@gmail.com',password_hash=hasher.hash('test-admin-password'),role='admin'))
             db.commit()
-        assert client.post('/api/auth/admin/login',json={'email':'admin@example.org','password':'test-admin-password'}).status_code == 200
+        assert client.post('/api/auth/admin/login',json={'email':'admin@gmail.com','password':'test-admin-password'}).status_code == 200
         item=client.post('/api/complaints',json=payload()).json()
         response=client.patch('/api/admin/complaints/'+item['id'],json={'status':'In progress','priority':'High','note':'Verified the incident location with the service team.'})
         assert response.status_code == 200
@@ -517,16 +527,16 @@ def test_validation_and_throttle():
     with TestClient(app) as client:
         assert client.post('/api/complaints',json=payload(text=' '*20)).status_code == 422
         assert client.post('/api/complaints',json=payload(text='x'*1001)).status_code == 422
-        assert client.post('/api/complaints',json=payload(latitude=23.8)).status_code == 422
+        assert client.post('/api/complaints',json=payload(longitude=None)).status_code == 422
         assert client.post('/api/complaints',json=payload(occurred_at=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat())).status_code == 422
         for _ in range(5):
-            assert client.post('/api/auth/login',json={'email':'bad@example.org','password':'incorrect-password'}).status_code == 401
-        assert client.post('/api/auth/login',json={'email':'bad@example.org','password':'incorrect-password'}).status_code == 429
+            assert client.post('/api/auth/login',json={'email':'bad@gmail.com','password':'incorrect-password'}).status_code == 401
+        assert client.post('/api/auth/login',json={'email':'bad@gmail.com','password':'incorrect-password'}).status_code == 429
 
 def test_profile_lists_only_signed_in_citizens_complaints():
     limits.clear()
-    first = {'email': 'profile-one@example.org', 'password': 'profile-one-password'}
-    second = {'email': 'profile-two@example.org', 'password': 'profile-two-password'}
+    first = {'email': 'profile-one@gmail.com', 'password': 'profile-one-password'}
+    second = {'email': 'profile-two@gmail.com', 'password': 'profile-two-password'}
     with TestClient(app) as client:
         assert client.get('/api/auth/me/complaints').status_code == 401
         assert client.post('/api/complaints', json=payload(title='Guest report')).status_code == 200
@@ -569,8 +579,8 @@ def test_security_boundaries(tmp_path):
         assert client.post('/api/auth/login',json={'email':'incorrect','password':'example-validation-marker'}).status_code==422
         response=client.post('/api/auth/login',json={'email':'bad','password':'example-validation-marker'})
         assert 'example-validation-marker' not in response.text
-        register_citizen(client, {'email':'session@example.org','password':'session-pass-123'})
-        logged=client.post('/api/auth/login',json={'email':'session@example.org','password':'session-pass-123'})
+        register_citizen(client, {'email':'session@gmail.com','password':'session-pass-123'})
+        logged=client.post('/api/auth/login',json={'email':'session@gmail.com','password':'session-pass-123'})
         assert logged.status_code==200 and 'token' not in logged.json()
         assert 'httponly' in logged.headers['Set-Cookie'].lower() and 'samesite=strict' in logged.headers['Set-Cookie'].lower()
         old=client.cookies.get('civicai_session')
@@ -601,7 +611,7 @@ def test_multilingual_triage_preview_returns_explanation():
 
 def test_saved_recovery_code_is_single_use_and_revokes_sessions():
     limits.clear()
-    account = {'email': 'backup-recovery@example.org', 'password': 'original-password-123'}
+    account = {'email': 'backup-recovery@gmail.com', 'password': 'original-password-123'}
     new_password = 'replacement-password-456'
     with TestClient(app) as client:
         assert client.post('/api/auth/recovery/code', json={'password': account['password']}).status_code == 401
@@ -625,18 +635,18 @@ def test_email_recovery_has_generic_response_and_expires(monkeypatch, provider):
     delivered = []
     monkeypatch.setenv('RECOVERY_EMAIL_PROVIDER', provider)
     monkeypatch.setenv(f'{provider.upper()}_API_KEY', 'test-key')
-    monkeypatch.setenv('RECOVERY_FROM_EMAIL', 'CivicAI Bangladesh <test@example.org>')
+    monkeypatch.setenv('RECOVERY_FROM_EMAIL', 'CivicAI Bangladesh <test@gmail.com>')
 
     def accept_email(url, *, headers, json, timeout):
         if provider == 'brevo':
             assert url == 'https://api.brevo.com/v3/smtp/email'
             assert headers == {'api-key': 'test-key'}
-            assert json['sender'] == {'name': 'CivicAI Bangladesh', 'email': 'test@example.org'}
+            assert json['sender'] == {'name': 'CivicAI Bangladesh', 'email': 'test@gmail.com'}
             recipient, text = json['to'][0]['email'], json['textContent']
         else:
             assert url == 'https://api.resend.com/emails'
             assert headers == {'Authorization': 'Bearer test-key'}
-            assert json['from'] == 'CivicAI Bangladesh <test@example.org>'
+            assert json['from'] == 'CivicAI Bangladesh <test@gmail.com>'
             recipient, text = json['to'][0], json['text']
         code = text.splitlines()[0].rsplit(' ', 1)[-1]
         assert f'password reset code is {code}.' in text
@@ -644,11 +654,11 @@ def test_email_recovery_has_generic_response_and_expires(monkeypatch, provider):
         return httpx.Response(201, request=httpx.Request('POST', url))
 
     monkeypatch.setattr(recovery.httpx, 'post', accept_email)
-    account = {'email': f'{provider}-recovery@example.org', 'password': 'mail-password-123'}
+    account = {'email': f'{provider}-recovery@gmail.com', 'password': 'mail-password-123'}
     with TestClient(app) as client:
         assert register_citizen(client, account).status_code == 200
         result = client.post('/api/auth/recovery/email', json={'email': account['email']})
-        other = client.post('/api/auth/recovery/email', json={'email': 'unknown-email@example.org'})
+        other = client.post('/api/auth/recovery/email', json={'email': 'unknown-email@gmail.com'})
         assert result.status_code == other.status_code == 202 and result.json() == other.json()
         assert len(delivered) == 1 and delivered[0][0] == account['email']
         code = delivered[0][1]
@@ -666,7 +676,7 @@ def test_email_recovery_has_generic_response_and_expires(monkeypatch, provider):
         assert client.post('/api/auth/recovery/email', json={'email': account['email']}).status_code == 202
         assert len(delivered) == 2
         data['code'] = delivered[1][1]
-        assert client.post(confirm, json={**data, 'email': 'unknown-email@example.org'}).status_code == 400
+        assert client.post(confirm, json={**data, 'email': 'unknown-email@gmail.com'}).status_code == 400
         invalid_code = '000000' if data['code'] != '000000' else '999999'
         assert client.post(confirm, json={**data, 'code': invalid_code}).status_code == 400
         assert client.post(confirm, json=data).status_code == 200
@@ -676,7 +686,7 @@ def test_email_recovery_has_generic_response_and_expires(monkeypatch, provider):
 
 def test_registration_stores_contact_and_suggestions_need_only_description():
     limits.clear()
-    account = {'email': 'registered-details@example.org', 'password': 'valid-test-password'}
+    account = {'email': 'registered-details@gmail.com', 'password': 'valid-test-password'}
     with TestClient(app) as client:
         assert client.post('/api/auth/register', json=account).status_code == 422
         assert register_citizen(client, {**account, 'mobile': 'not-a-number'}).status_code == 422
@@ -699,7 +709,7 @@ def test_first_admin_setup_requires_operator_code_and_allows_password_sign_in(mo
     from sqlalchemy.orm import Session
 
     limits.clear()
-    owner = 'setup-owner@example.org'
+    owner = 'setup-owner@gmail.com'
     setup_code = 'a' * 43
     monkeypatch.setenv('CIVICAI_ADMIN_EMAIL', owner)
     monkeypatch.setenv('CIVICAI_ADMIN_SETUP_CODE', setup_code)
@@ -736,7 +746,7 @@ def test_first_admin_setup_requires_operator_code_and_allows_password_sign_in(mo
 
 def test_admin_reset_expires_is_single_use_and_revokes_sessions(monkeypatch):
     limits.clear()
-    account = {'email': 'reset-owner@example.org', 'password': 'old-admin-password-123'}
+    account = {'email': 'reset-owner@gmail.com', 'password': 'old-admin-password-123'}
     with SessionLocal() as db:
         db.add(User(email=account['email'], role='admin', password_hash=hasher.hash(account['password'])))
         db.commit()
@@ -771,12 +781,12 @@ def test_previously_enrolled_admin_can_sign_in_with_existing_password():
     limits.clear()
     with TestClient(app) as client:
         with SessionLocal() as db:
-            user=User(email='mfa@example.org',password_hash=hasher.hash('mfa-admin-pass'),role='admin')
+            user=User(email='mfa@gmail.com',password_hash=hasher.hash('mfa-admin-pass'),role='admin')
             db.add(user)
             db.flush()
             db.add(AdminMFA(user_id=user.id,secret_encrypted='legacy enrollment record'))
             db.commit()
-        args={'email':'mfa@example.org','password':'mfa-admin-pass'}
+        args={'email':'mfa@gmail.com','password':'mfa-admin-pass'}
         assert client.post('/api/auth/admin/login',json=args).status_code==200
         assert client.get('/api/admin/complaints').status_code == 200
         assert client.post('/api/auth/logout').status_code==200
@@ -785,7 +795,7 @@ def test_previously_enrolled_admin_can_sign_in_with_existing_password():
 
 def test_unverified_ai_queue_and_audited_category_override():
     limits.clear()
-    staff = {"email": "category-review@example.org", "password": "test-category-review-password"}
+    staff = {"email": "category-review@gmail.com", "password": "test-category-review-password"}
     with TestClient(app) as client:
         with SessionLocal() as db:
             db.add(User(email=staff["email"], password_hash=hasher.hash(staff["password"]), role="admin"))
@@ -805,9 +815,9 @@ def test_unverified_ai_queue_and_audited_category_override():
 
 def test_pilot_hides_ai_and_reference_from_manual_reviewer(monkeypatch, tmp_path):
     limits.clear()
-    a = {"email": "pilot-review-a@example.org", "password": "test-pilot-review-a-password"}
-    b = {"email": "pilot-review-b@example.org", "password": "test-pilot-review-b-password"}
-    supervisor = {"email": "pilot-supervisor@example.org", "password": "test-pilot-supervisor-password"}
+    a = {"email": "pilot-review-a@gmail.com", "password": "test-pilot-review-a-password"}
+    b = {"email": "pilot-review-b@gmail.com", "password": "test-pilot-review-b-password"}
+    supervisor = {"email": "pilot-supervisor@gmail.com", "password": "test-pilot-supervisor-password"}
     monkeypatch.setenv("CIVICAI_PILOT_DIR", str(tmp_path))
     monkeypatch.setenv("CIVICAI_PILOT_REVIEWER_A", a["email"])
     monkeypatch.setenv("CIVICAI_PILOT_REVIEWER_B", b["email"])
@@ -843,10 +853,10 @@ def test_verified_citizen_registration_and_mobile_login(monkeypatch):
     limits.clear()
     outbox = []
     verification_email(monkeypatch, outbox)
-    email, mobile, password = "verify-login@example.org", "01800123456", "test-verify-login-password"
+    email, mobile, password = "verify-login@gmail.com", "01800123456", "test-verify-login-password"
     details = {"email": email, "mobile": mobile, "password": password, "name": "Verification Test"}
     with TestClient(app) as client:
-        for invalid in ("test..user@example.org", "test@-example.org", "test@example.c"):
+        for invalid in ("test..user@gmail.com", "test@-example.org", "test@example.c"):
             assert client.post("/api/auth/register", json={**details, "email": invalid}).status_code == 422
         assert outbox == []
         start = client.post("/api/auth/register", json=details)
@@ -873,7 +883,7 @@ def test_verification_resend_replaces_challenge_and_existing_signup_does_not_cla
     limits.clear()
     outbox = []
     verification_email(monkeypatch, outbox)
-    details = {"email": "resend-test@example.org", "mobile": "01800987231",
+    details = {"email": "resend-test@gmail.com", "mobile": "01800987231",
                "password": "test-resend-verification-password", "name": "Resend Test"}
     with TestClient(app) as client:
         first = client.post("/api/auth/register", json=details)
@@ -905,12 +915,12 @@ def test_unavailable_signup_mail_does_not_create_an_account(monkeypatch):
     monkeypatch.setattr(citizen_identity, "mail_settings", lambda: None)
     with TestClient(app) as client:
         response = client.post("/api/auth/register", json={
-            "email": "mail-unavailable@example.org", "mobile": "01800987654",
+            "email": "mail-unavailable@gmail.com", "mobile": "01800987654",
             "password": "test-mail-outage-password", "name": "Mail Outage Test",
         })
         assert response.status_code == 503
         with SessionLocal() as db:
-            assert db.scalar(select(User.id).where(User.email == "mail-unavailable@example.org")) is None
+            assert db.scalar(select(User.id).where(User.email == "mail-unavailable@gmail.com")) is None
 
 
 @pytest.mark.parametrize(("category", "description", "language"), [
