@@ -19,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import ALLOWED_HOSTS, CORS_ORIGINS, PRODUCTION
 from .db import Base, engine, get_db
-from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User, VerifiedCitizenIdentity
+from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, CitizenReceiptNotice, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User, VerifiedCitizenIdentity
 from .schemas import CitizenCredentials, Credentials, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
 from .services.complaint_scope import PUBLIC_ISSUE_TERMS, UNSUPPORTED_CATEGORY, public_category
@@ -36,7 +36,7 @@ from .routers.operations import router as operations_router
 from .routers.citizen_identity import mobile_digest, router as citizen_identity_router, start_verification
 from .services.intake import masked_contact, seal_intake
 from .services.evidence import check_evidence_category, evidence_json, evidence_record, prepare_evidence
-from .services.notifications import enabled as ticket_notices_enabled, run_notifications, stop_notifications
+from .services.notifications import worker_enabled, run_notifications, stop_notifications
 from .privacy import redact_input, redact_contact
 from .security import COOKIE, RequestProtection, configure_limit_store, get_session, guarded_password_operation, hasher, issue_session, limits, session_digest, throttle
 from .ml.integrity import verify_artifacts
@@ -70,7 +70,7 @@ async def lifespan(app):
     encoder = load_encoder()
     text_model = load_text()
     load_intake_model()
-    worker = asyncio.create_task(run_notifications()) if ticket_notices_enabled() else None
+    worker = asyncio.create_task(run_notifications()) if worker_enabled() else None
     try:
         yield
     finally:
@@ -229,6 +229,17 @@ def my_complaints(user=Depends(current_user), db=Depends(get_db)):
     return reports
 
 
+@app.get("/api/auth/me/complaints/{complaint_id}")
+def my_complaint_status(complaint_id: uuid.UUID, request: Request, user=Depends(current_user), db=Depends(get_db)):
+    throttle(request, "my-complaint-status", 60, identity=str(user.id))
+    item = db.get(Complaint, str(complaint_id))
+    if item is None or item.owner_id != user.id:
+        raise HTTPException(404, "Complaint not found")
+    root = db.get(Complaint, item.duplicate_of) if item.duplicate_of else None
+    return {"id": item.id, "title": item.title, "area": item.area,
+            "status": root.status if root else item.status, "created_at": item.created_at}
+
+
 @app.get("/api/auth/me/updates")
 def my_updates(request: Request, user=Depends(current_user), db=Depends(get_db)):
     throttle(request, "my-updates", 60, identity=str(user.id))
@@ -343,6 +354,8 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
     evidence = evidence_record(item.id, *media) if media else None
     if evidence is not None:
         db.add(evidence)
+    if user is not None and user.role == 'citizen' and db.get(VerifiedCitizenIdentity, user.id) is not None:
+        db.add(CitizenReceiptNotice(complaint_id=item.id))
     db.commit()
     response = serialize(item)
     response.pop("duplicate_of", None)

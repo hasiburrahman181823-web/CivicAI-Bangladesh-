@@ -121,7 +121,8 @@ export function CitizenPortal() {
   const dashboardHeading = useRef(null);
   const t = copy[language];
   const dashboard = route === '#dashboard';
-  const tracking = route === '#track';
+  const emailTicket = route.startsWith('#track?') ? new URLSearchParams(route.slice(7)).get('ticket') : null;
+  const tracking = route === '#track' || Boolean(emailTicket);
   const profile = !isPreview && route === '#profile';
   const admin = !isPreview && route === '#admin';
   const recovering = !isPreview && (route === '#forgot-password' || route === '#reset-password' || route.startsWith('#reset-password/'));
@@ -165,7 +166,7 @@ export function CitizenPortal() {
 
   useEffect(() => {
     const section = dashboard ? dashboardHeading.current
-      : route === '#track' ? trackHeading.current
+      : tracking ? trackHeading.current
       : route === '#report' ? reportPanel.current
       : route === '#home' ? homeHeading.current : null;
     if (section && !workspaceOpen) {
@@ -192,7 +193,7 @@ export function CitizenPortal() {
     setSession(value);
     setAccount(false);
     setAccountError(null);
-    if (!admin) window.location.hash = account === 'report' ? 'report' : 'dashboard';
+    if (!admin && !emailTicket) window.location.hash = account === 'report' ? 'report' : 'dashboard';
   }
 
   function trackReport(receipt) {
@@ -275,7 +276,10 @@ export function CitizenPortal() {
           <a className="citizen-back" href="#home"><ArrowLeft size={17} aria-hidden="true"/>{t.home}</a>
           <div className="citizen-card">
             <CardHeader Icon={Search} title={t.track} intro={t.trackIntro} headingRef={trackHeading} primaryHeading/>
-            <TrackingForm t={t} receipt={trackingReceipt}/>
+            {emailTicket
+              ? <OwnedTracking t={t} language={language} ticketId={emailTicket} session={session} checkingSession={checkingSession}
+                  onSignIn={() => setAccount(true)}/>
+              : <TrackingForm t={t} receipt={trackingReceipt}/>}
           </div>
         </section>}
         {showingRecovery && <section className="citizen-container citizen-tracking">
@@ -680,6 +684,36 @@ function TriageSuggestion({result, category = result?.category, guidance, t, lan
       </details>
       <p>{t.humanReview}</p>
     </>}
+  </section>;
+}
+
+function OwnedTracking({t, language, ticketId, session, checkingSession, onSignIn}) {
+  const [item, setItem] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    setItem(null);
+    setError(null);
+    if (!session || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticketId)) return;
+    const controller = new AbortController();
+    request('/auth/me/complaints/' + encodeURIComponent(ticketId), {signal: controller.signal})
+      .then(result => { if (!controller.signal.aborted) setItem(result); })
+      .catch(problem => { if (!controller.signal.aborted) setError(problem); });
+    return () => controller.abort();
+  }, [ticketId, session]);
+
+  if (checkingSession) return <p role="status">{t.auth.wait}</p>;
+  if (!session) return <div className="citizen-form"><p>{language === 'bn'
+    ? 'অভিযোগের সর্বশেষ অবস্থা দেখতে নিবন্ধিত অ্যাকাউন্টে লগইন করুন।'
+    : 'Sign in with the registered account to see this complaint’s latest status.'}</p>
+    <button type="button" className="citizen-button" onClick={onSignIn}>{t.signIn}</button></div>;
+  if (error || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticketId))
+    return <p className="citizen-error" role="alert">{t.trackMissing}</p>;
+  if (!item) return <p role="status">{t.auth.wait}</p>;
+  return <section className="citizen-tracking-result" aria-live="polite">
+    <p>{t.latestStatus}</p>
+    <h2>{t.status[item.status] || item.status}</h2>
+    <p><FileText size={16} aria-hidden="true"/>{item.title}</p>
+    <p><MapPin size={16} aria-hidden="true"/>{item.area}</p>
   </section>;
 }
 

@@ -137,6 +137,14 @@ class TicketNotice(Base):
     send_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class CitizenReceiptNotice(Base):
+    __tablename__ = "citizen_receipt_notices"
+    __table_args__ = (Index("ix_citizen_receipts_schedule", "state", "send_after"),)
+    complaint_id: Mapped[str] = mapped_column(ForeignKey("complaints.id", ondelete="CASCADE"), primary_key=True)
+    state: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(default=0)
+    send_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 class TicketEvent(Base):
     __tablename__ = "ticket_events"
     __table_args__ = (Index("ix_ticket_events_complaint_order", "complaint_id", "id"),)
