@@ -35,7 +35,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, urllib.request
-          with urllib.request.urlopen("https://civicai-bangladesh-live-tivv.onrender.com/api/recovery/options", timeout=30) as response:
+          with urllib.request.urlopen("https://civicai-bangladesh-live-tivv.onrender.com/api/auth/recovery/options", timeout=30) as response:
               assert json.load(response)["email_recovery"] is True
           print("Email provider configured for registered citizen receipts")
           PY
