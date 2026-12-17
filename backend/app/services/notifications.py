@@ -14,6 +14,22 @@ from ..models import CitizenReceiptNotice, Complaint, TicketAssignment, TicketNo
 from ..routers.recovery import deliver_email, mail_settings
 
 logger = logging.getLogger(__name__)
+_notification_wakeup = None
+
+
+def notify_receipt_queued():
+    """Wake the durable queue worker from a synchronous request thread."""
+    wakeup = _notification_wakeup
+    if wakeup is None:
+        return
+    loop, event = wakeup
+    try:
+        loop.call_soon_threadsafe(event.set)
+    except RuntimeError:
+        # A shutdown/restart leaves the committed receipt for the next worker.
+        logger.info("Receipt queued during notification worker shutdown")
+
+
 
 
 def enabled():
@@ -224,14 +240,27 @@ def deliver_batch():
 
 
 async def run_notifications():
-    while True:
-        try:
-            if enabled():
-                await asyncio.to_thread(deliver_batch)
-            await asyncio.to_thread(deliver_citizen_receipts)
-        except Exception as exc:
-            logger.warning("Ticket notice worker paused after %s", type(exc).__name__)
-        await asyncio.sleep(30)
+    global _notification_wakeup
+    event = asyncio.Event()
+    handle = (asyncio.get_running_loop(), event)
+    _notification_wakeup = handle
+    try:
+        while True:
+            event.clear()
+            try:
+                # Citizen receipts run first, including on immediate submission wakeups.
+                await asyncio.to_thread(deliver_citizen_receipts)
+                if enabled():
+                    await asyncio.to_thread(deliver_batch)
+            except Exception as exc:
+                logger.warning("Ticket notice worker paused after %s", type(exc).__name__)
+            try:
+                await asyncio.wait_for(event.wait(), timeout=30)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        if _notification_wakeup is handle:
+            _notification_wakeup = None
 
 
 async def stop_notifications(task):

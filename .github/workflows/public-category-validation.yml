@@ -1,12 +1,12 @@
-name: Public category validation
+name: Portal validation
 on:
   push:
-    branches: [fix/four-category-description-validation, civicai-account-profile]
+    branches: [fix/four-category-description-validation, fix/immediate-citizen-receipts, civicai-account-profile]
 permissions:
   contents: read
 jobs:
   validate:
-    if: github.ref == 'refs/heads/fix/four-category-description-validation'
+    if: github.ref != 'refs/heads/civicai-account-profile'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -31,3 +31,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: python backend/scripts/smoke_public_category.py
+      - name: Check registered email delivery configuration
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          with urllib.request.urlopen("https://civicai-bangladesh-live-tivv.onrender.com/api/recovery/options", timeout=30) as response:
+              assert json.load(response)["email_recovery"] is True
+          print("Email provider configured for registered citizen receipts")
+          PY

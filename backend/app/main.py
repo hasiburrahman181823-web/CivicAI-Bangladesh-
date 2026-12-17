@@ -36,7 +36,7 @@ from .routers.operations import router as operations_router
 from .routers.citizen_identity import mobile_digest, router as citizen_identity_router, start_verification
 from .services.intake import masked_contact, seal_intake
 from .services.evidence import check_evidence_category, evidence_json, evidence_record, prepare_evidence
-from .services.notifications import worker_enabled, run_notifications, stop_notifications
+from .services.notifications import worker_enabled, run_notifications, stop_notifications, notify_receipt_queued
 from .privacy import redact_input, redact_contact
 from .security import COOKIE, RequestProtection, configure_limit_store, get_session, guarded_password_operation, hasher, issue_session, limits, session_digest, throttle
 from .ml.integrity import verify_artifacts
@@ -357,9 +357,12 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
     evidence = evidence_record(item.id, *media) if media else None
     if evidence is not None:
         db.add(evidence)
-    if user is not None and user.role == 'citizen' and db.get(VerifiedCitizenIdentity, user.id) is not None:
+    receipt_queued = user is not None and user.role == 'citizen' and db.get(VerifiedCitizenIdentity, user.id) is not None
+    if receipt_queued:
         db.add(CitizenReceiptNotice(complaint_id=item.id))
     db.commit()
+    if receipt_queued:
+        notify_receipt_queued()
     response = serialize(item)
     response.pop("duplicate_of", None)
     response["grouped"] = bool(item.duplicate_of)
