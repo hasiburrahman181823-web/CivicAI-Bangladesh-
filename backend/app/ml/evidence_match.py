@@ -9,7 +9,7 @@ from PIL import Image, ImageOps
 
 from .predict import ARTIFACTS
 from .visual_triage import EXTRA_PROMPTS, features as triage_vectors
-from .road_gate import good_road_probability, parameters as road_parameters
+from .relevance_gate import confirms
 
 PROMPTS = {
     "Road": (
@@ -85,6 +85,11 @@ def label_frame(image):
     crop = ImageOps.fit(image.convert("RGB"), (224, 224), method=Image.Resampling.BICUBIC)
     pixels = (np.asarray(crop, dtype=np.float32) / 255 - MEAN) / STD
     vector = encoder.run(["image_embeds"], {"pixel_values": np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])})[0]
+    return label_embedding(vector, features)
+
+
+def label_embedding(vector, features):
+    """Shared decision function for decoded photos and offline held-out evaluation."""
     similarities = (normalize(vector) @ features.T)[0]
     scores = {}
     offset = 0
@@ -92,12 +97,20 @@ def label_frame(image):
         scores[label] = float(similarities[offset:offset + len(prompts)].max())
         offset += len(prompts)
     first, second = sorted(scores, key=scores.get, reverse=True)[:2]
-    # Close prompt ties also occur in unrelated photos. Never promote them.
-    if first == "Road":
-        good_probability = good_road_probability(normalize(vector)[0])
-        if good_probability >= road_parameters()[2]:
-            return "unrelated"
+    # Supervised Road/Waste models see normal roads and other civic categories.
+    # Require visual prompt relevance as well; never accept from a prompt tie alone.
+    vector = normalize(vector)[0]
+    candidates = [category for category in ("Road", "Waste")
+                  if scores[category] >= MIN_SIMILARITY and confirms(category, vector)]
+    if len(candidates) > 1:
+        return None
+    if candidates:
+        category = candidates[0]
+        if first in {"Road", "Waste", "unrelated"} or scores[first] - scores[category] <= .04:
+            return category
     if scores[first] < MIN_SIMILARITY or scores[first] - scores[second] < MATCH_MARGIN:
+        return None
+    if first in {"Road", "Waste"}:
         return None
     return first
 

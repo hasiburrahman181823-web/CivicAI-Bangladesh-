@@ -1,0 +1,151 @@
+{
+  "note": "Mosquito-area photos lack road/waste ground truth; their prediction counts are a challenge, not measured false positives.",
+  "datasets": {
+    "external_test": {
+      "before": {
+        "images": 910,
+        "uncertain": 684,
+        "Road": {
+          "accepted": 74,
+          "positive": 248,
+          "negative": 662,
+          "true_accept": 38,
+          "false_accept": 36
+        },
+        "Waste": {
+          "accepted": 4,
+          "positive": 269,
+          "negative": 641,
+          "true_accept": 3,
+          "false_accept": 1
+        }
+      },
+      "after": {
+        "images": 910,
+        "uncertain": 421,
+        "Road": {
+          "accepted": 178,
+          "positive": 248,
+          "negative": 662,
+          "true_accept": 178,
+          "false_accept": 0
+        },
+        "Waste": {
+          "accepted": 266,
+          "positive": 269,
+          "negative": 641,
+          "true_accept": 260,
+          "false_accept": 6
+        }
+      }
+    },
+    "pave_test": {
+      "before": {
+        "images": 1350,
+        "uncertain": 154,
+        "Road": {
+          "accepted": 718,
+          "positive": 900,
+          "negative": 450,
+          "true_accept": 715,
+          "false_accept": 3
+        }
+      },
+      "after": {
+        "images": 1350,
+        "uncertain": 592,
+        "Road": {
+          "accepted": 731,
+          "positive": 900,
+          "negative": 450,
+          "true_accept": 731,
+          "false_accept": 0
+        }
+      }
+    },
+    "road_bd_test": {
+      "before": {
+        "images": 90,
+        "uncertain": 48,
+        "Road": {
+          "accepted": 24,
+          "positive": 65,
+          "negative": 25,
+          "true_accept": 24,
+          "false_accept": 0
+        }
+      },
+      "after": {
+        "images": 90,
+        "uncertain": 28,
+        "Road": {
+          "accepted": 62,
+          "positive": 65,
+          "negative": 25,
+          "true_accept": 62,
+          "false_accept": 0
+        }
+      }
+    },
+    "wire_test": {
+      "before": {
+        "images": 102,
+        "uncertain": 4,
+        "Road": {
+          "accepted": 0,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0
+        },
+        "Waste": {
+          "accepted": 0,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0
+        }
+      },
+      "after": {
+        "images": 102,
+        "uncertain": 4,
+        "Road": {
+          "accepted": 0,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0
+        },
+        "Waste": {
+          "accepted": 0,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0
+        }
+      }
+    },
+    "mosquito_location_challenge": {
+      "before": {
+        "images": 959,
+        "uncertain": 699,
+        "Road": {
+          "accepted": 33
+        },
+        "Waste": {
+          "accepted": 134
+        }
+      },
+      "after": {
+        "images": 959,
+        "uncertain": 793,
+        "Road": {
+          "accepted": 58
+        },
+        "Waste": {
+          "accepted": 58
+        }
+      }
+    }
+  }
+}

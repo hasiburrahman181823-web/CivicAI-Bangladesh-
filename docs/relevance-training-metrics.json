@@ -1,0 +1,133 @@
+{
+  "external_audit": {
+    "raw": 9660,
+    "source_groups": 4688,
+    "conflicting_groups_excluded": 2,
+    "representatives": 4686
+  },
+  "selection": "Validation only; max 1% false acceptance per validation source",
+  "tasks": {
+    "Road": {
+      "C": 10.0,
+      "threshold": 0.95,
+      "train": {
+        "external": 2910,
+        "pave": 9300,
+        "road_bd": 288,
+        "overhead_wires": 324
+      },
+      "validation": {
+        "external": {
+          "images": 728,
+          "positive": 199,
+          "negative": 529,
+          "true_accept": 150,
+          "false_accept": 0,
+          "positive_not_confirmed": 49
+        },
+        "pave": {
+          "images": 1350,
+          "positive": 900,
+          "negative": 450,
+          "true_accept": 729,
+          "false_accept": 0,
+          "positive_not_confirmed": 171
+        },
+        "road_bd": {
+          "images": 72,
+          "positive": 52,
+          "negative": 20,
+          "true_accept": 42,
+          "false_accept": 0,
+          "positive_not_confirmed": 10
+        },
+        "overhead_wires": {
+          "images": 81,
+          "positive": 0,
+          "negative": 81,
+          "true_accept": 0,
+          "false_accept": 0,
+          "positive_not_confirmed": 0
+        }
+      },
+      "test": {
+        "external": {
+          "images": 910,
+          "positive": 248,
+          "negative": 662,
+          "true_accept": 181,
+          "false_accept": 0,
+          "positive_not_confirmed": 67
+        },
+        "pave": {
+          "images": 1350,
+          "positive": 900,
+          "negative": 450,
+          "true_accept": 748,
+          "false_accept": 0,
+          "positive_not_confirmed": 152
+        },
+        "road_bd": {
+          "images": 90,
+          "positive": 65,
+          "negative": 25,
+          "true_accept": 62,
+          "false_accept": 0,
+          "positive_not_confirmed": 3
+        },
+        "overhead_wires": {
+          "images": 102,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0,
+          "positive_not_confirmed": 0
+        }
+      }
+    },
+    "Waste": {
+      "C": 1.0,
+      "threshold": 0.5,
+      "train": {
+        "external": 2910,
+        "overhead_wires": 324
+      },
+      "validation": {
+        "external": {
+          "images": 728,
+          "positive": 215,
+          "negative": 513,
+          "true_accept": 213,
+          "false_accept": 4,
+          "positive_not_confirmed": 2
+        },
+        "overhead_wires": {
+          "images": 81,
+          "positive": 0,
+          "negative": 81,
+          "true_accept": 0,
+          "false_accept": 0,
+          "positive_not_confirmed": 0
+        }
+      },
+      "test": {
+        "external": {
+          "images": 910,
+          "positive": 269,
+          "negative": 641,
+          "true_accept": 266,
+          "false_accept": 7,
+          "positive_not_confirmed": 3
+        },
+        "overhead_wires": {
+          "images": 102,
+          "positive": 0,
+          "negative": 102,
+          "true_accept": 0,
+          "false_accept": 0,
+          "positive_not_confirmed": 0
+        }
+      }
+    }
+  }
+}

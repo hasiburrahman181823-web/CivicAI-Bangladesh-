@@ -1,0 +1,20 @@
+[
+  {
+    "source_class": "Good",
+    "filename": "orig__03036__good0258.jpg",
+    "upload_result": "rejected",
+    "detail": "Evidence does not clearly show the selected issue. Upload a clearer photo or video"
+  },
+  {
+    "source_class": "Crack",
+    "filename": "orig__00013__crack0226.jpg",
+    "upload_result": "accepted",
+    "detail": "uncertain"
+  },
+  {
+    "source_class": "Pothole",
+    "filename": "orig__06000__pothole1499.jpg",
+    "upload_result": "rejected",
+    "detail": "Evidence does not clearly show the selected issue. Upload a clearer photo or video"
+  }
+]
