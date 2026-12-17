@@ -1,11 +1,12 @@
 name: Public category validation
 on:
   push:
-    branches: [fix/four-category-description-validation]
+    branches: [fix/four-category-description-validation, civicai-account-profile]
 permissions:
   contents: read
 jobs:
   validate:
+    if: github.ref == 'refs/heads/fix/four-category-description-validation'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,6 +18,16 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r backend/requirements.txt -r backend/requirements-ml.txt
-      - run: python -m pytest backend/tests/test_public_category_scope.py -q
+      - run: python -m pytest backend/tests -q
       - run: npm ci
       - run: npm run build
+  live-smoke:
+    if: github.ref == 'refs/heads/civicai-account-profile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python backend/scripts/smoke_public_category.py

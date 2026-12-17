@@ -61,6 +61,12 @@ PUBLIC_FAILURE = re.compile(
     r"|রাস্তা.{0,15}(?:ভাঙা|ভেঙে|খারাপ)|গর্ত|পানি নেই|ময়লা|ময়লা|বিদ্যুৎ নেই", re.I)
 
 
+OUTSIDE_SERVICE_ISSUE = re.compile(
+    r"\b(?:building (?:is )?on fire|house (?:is )?on fire|fire broke out|building fire|"
+    r"gas (?:leak[a-z]*|pipe|supply)|robbery|mugging|burglary|stolen|chintai|dakati)\b"
+    r"|অগ্নিকাণ্ড|আগুন (?:লেগেছে|লাগছে)|গ্যাস.{0,15}(?:লিক|পাইপ|সরবরাহ)|ছিনতাই|ডাকাতি", re.I)
+
+
 def normalize_public_text(text):
     normalized = unicodedata.normalize("NFKC", text).casefold()
     return re.sub(r"[a-z]+", lambda match: BANGLISH_ALIASES.get(match[0], match[0]), normalized)
@@ -68,7 +74,7 @@ def normalize_public_text(text):
 
 def public_category(text, selected=None, suggestion=None):
     normalized = normalize_public_text(text)
-    if PRIVATE_ISSUE.search(normalized) and not PUBLIC_FAILURE.search(normalized):
+    if (PRIVATE_ISSUE.search(normalized) or OUTSIDE_SERVICE_ISSUE.search(normalized)) and not PUBLIC_FAILURE.search(normalized):
         return None
     matches = {category: len(set(re.findall(pattern, normalized)))
                for category, pattern in PUBLIC_ISSUE_TERMS.items()}

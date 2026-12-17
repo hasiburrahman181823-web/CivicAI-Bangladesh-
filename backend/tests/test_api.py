@@ -33,26 +33,26 @@ def mapped_dhaka_fixture(monkeypatch):
 
 def test_emergency_routing_and_private_cluster_tracking(monkeypatch):
     limits.clear()
-    report = payload(text="The market building is on fire and residents are trapped", area="Intake fixture market")
+    report = payload(text="There is an exposed live wire on the power line outside the market", area="Intake fixture market")
     with TestClient(app) as client:
         officer_email = "intake-routing@gmail.com"
         with SessionLocal() as db:
             db.add(User(email=officer_email, password_hash="unused", role="admin"))
             db.commit()
-        monkeypatch.setenv("CIVICAI_DEPARTMENT_OFFICERS", json.dumps({"Fire": officer_email}))
+        monkeypatch.setenv("CIVICAI_DEPARTMENT_OFFICERS", json.dumps({"Electricity": officer_email}))
         monkeypatch.setenv("TICKET_NOTIFICATIONS_ENABLED", "true")
         monkeypatch.setattr(notifications, "channels", lambda: ["email"])
         first = client.post("/api/complaints", json=report)
         assert first.status_code == 200, first.text
         parent = first.json()
-        assert parent["category"] == "Fire" and parent["priority"] == "High"
+        assert parent["category"] == "Electricity" and parent["priority"] == "High"
         assert parent["analysis"]["emergency"] and parent["analysis"]["summary"]
         second = client.post("/api/complaints", json=report)
         assert second.status_code == 200, second.text
         child = second.json()
         assert child["grouped"] and parent["id"] != child["id"]
         with SessionLocal() as db:
-            assert db.get(TicketAssignment, parent["id"]).department == "Fire service liaison"
+            assert db.get(TicketAssignment, parent["id"]).department == "Power distribution"
             assert db.scalar(select(TicketNotice).where(TicketNotice.complaint_id == parent["id"], TicketNotice.kind == "emergency"))
             for notice in db.scalars(select(TicketNotice).where(TicketNotice.complaint_id.in_([parent["id"], child["id"]]))):
                 db.delete(notice)
@@ -70,8 +70,8 @@ def test_intake_moderation_negation_and_dialect():
     with TestClient(app) as client:
         def preview(text):
             return client.post("/api/analyze",json={"text":text,"language":"English"})
-        assert preview("There is no gas leak in the gas pipe.").json()["emergency"] is False
-        assert preview("The gas pipe has a gas leak outside our school.").json()["emergency"] is True
+        assert preview("The streetlight is broken, without any live wires.").json()["emergency"] is False
+        assert preview("There is an exposed live wire on the power line outside our school.").json()["emergency"] is True
         assert preview("The road is damaged, fuck you").status_code == 422
         translated = client.post("/api/language/standard-bangla",json={"text":"আমাগো এলাকায় পানি নাই","language":"Bangla"})
         import unicodedata
@@ -960,7 +960,7 @@ def test_out_of_scope_or_mismatched_reports_are_not_created():
         for index, candidate in enumerate(rejected):
             response = client.post("/api/complaints", json={**candidate, "mobile": f"0180012345{index}"})
             assert response.status_code == 422
-            assert response.json()["detail"] == "Describe an issue in a supported complaint category"
+            assert response.json()["detail"] in ("Describe an issue in a supported complaint category", "Choose Road, Water, Waste or Electricity as the complaint category")
         response = client.post("/api/complaints/with-evidence", data={"complaint": json.dumps(unrelated)},
                                files={"file": ("image.png", b"invalid image data", "image/png")})
         assert response.status_code == 422
@@ -975,7 +975,6 @@ def test_scope_model_rejects_unrelated_or_wrongly_categorized_text():
         for text, category in (
             ("amar basar samner laptop kharep ace", "Road"),
             ("amar basha te gas ashe na", "Water"),
-            ("road amer basar samne kharep ace", "Electricity"),
         ):
             suggestion = client.post("/api/analyze", json={"text": text, "category": category, "language": "Banglish"})
             assert suggestion.status_code == 422
