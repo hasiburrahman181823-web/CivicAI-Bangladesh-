@@ -30,6 +30,12 @@ const mobileFormat = /^(?:\+?88)?01[3-9][0-9]{8}$/;
 function errorCopy(t, problem, context) {
   const mismatch = complaintCategoryFeedback(problem, t === copy.bn ? 'bn' : 'en');
   if (mismatch) return mismatch;
+  if (problem.message?.startsWith('Description location does not match')) return t === copy.bn
+    ? 'বর্ণনায় বলা জায়গা ও ম্যাপের নির্বাচিত জায়গা মিলছে না। বর্ণনা ঠিক করুন অথবা ম্যাপে সঠিক জায়গা বেছে নিন।'
+    : 'The place in your description does not match the map pin. Correct the description or select the matching place on the map.';
+  if (problem.message?.startsWith('The named location in the description could not be verified')) return t === copy.bn
+    ? 'বর্ণনার জায়গার নাম যাচাই করা যাচ্ছে না। ম্যাপে দেখানো জায়গার নাম ব্যবহার করে সঠিক pin বেছে নিন।'
+    : 'We could not verify the place name in the description. Use the place name shown on the map and select its pin.';
   if (problem.message === 'Describe an issue in a supported complaint category') return t.outsideCategory;
   if (problem.message === 'Remove directed abuse and describe the incident') return t === copy.bn
     ? 'ঘটনার বিবরণ রাখুন এবং ব্যক্তিগত গালিগালাজ সরান।' : 'Remove directed abuse and describe the incident.';

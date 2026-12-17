@@ -1,7 +1,7 @@
 name: Portal validation
 on:
   push:
-    branches: [fix/four-category-description-validation, fix/immediate-citizen-receipts, civicai-account-profile]
+    branches: [fix/four-category-description-validation, fix/immediate-citizen-receipts, fix/description-map-location, civicai-account-profile]
 permissions:
   contents: read
 jobs:
@@ -31,6 +31,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python backend/scripts/smoke_public_category.py
+      - name: Check description and map pin consistency
+        run: python backend/scripts/smoke_description_location.py
       - name: Check registered email delivery configuration
         run: |
           python - <<'PY'

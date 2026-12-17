@@ -22,6 +22,7 @@ from .db import Base, engine, get_db
 from .models import AdminExportAudit, Audit, CitizenContact, CitizenUpdate, Complaint, ComplaintIntake, CitizenReceiptNotice, LoginSession, TicketAssignment, TicketEvent, TicketMessage, User, VerifiedCitizenIdentity
 from .schemas import CitizenCredentials, Credentials, ComplaintSuggestion, ComplaintSubmission, ReviewInput, TrackingInput
 from .services.analysis import analyze, candidate_context, duplicate_candidates
+from .services.location_consistency import verify_description_location
 from .services.complaint_scope import PUBLIC_ISSUE_TERMS, UNSUPPORTED_CATEGORY, public_category
 from .ml.embeddings import load_encoder
 from .ml.predict import ARTIFACTS, benchmark_forecast, load_text, predict_forecast
@@ -339,6 +340,7 @@ def save_complaint(data: ComplaintSubmission, request: Request, db, file: Upload
         raise HTTPException(422, "Only mapped locations within Dhaka district are accepted. Select a Dhaka map pin")
     data = redact_input(data)
     result = analyze_public_complaint(data.text, data.language, selected=data.category, occurred_at=data.occurred_at)
+    verify_description_location(data.text, data.latitude, data.longitude)
     provenance = {}
     media = prepare_evidence(file, provenance) if file is not None else None
     if media is not None and media[1] != 'image/jpeg':

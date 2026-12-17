@@ -28,6 +28,10 @@ class Position(BaseModel):
     language: Literal["bn", "en"] = "bn"
 
 
+class DescriptionPosition(Position):
+    text: str = Field(min_length=1, max_length=1000)
+
+
 def connect():
     if not index_path.is_file():
         raise HTTPException(503, "Local address index unavailable")
@@ -73,6 +77,16 @@ def in_dhaka_district(latitude, longitude, db=None):
     locality = nearest(db, "locality", latitude, longitude, 5000)
     return bool(locality and locality["context"] and
                 locality["context"].split(",", 1)[0].strip().casefold() == "dhaka")
+
+
+@router.post('/validate')
+def validate_description(body: DescriptionPosition, request: Request):
+    from ..services.location_consistency import verify_description_location
+    throttle(request, 'location_validate', 30)
+    if not in_dhaka_district(body.latitude, body.longitude):
+        raise HTTPException(422, 'Only mapped locations within Dhaka district are accepted. Select a Dhaka map pin')
+    count = verify_description_location(body.text, body.latitude, body.longitude)
+    return {'status':'matched' if count else 'no_named_place', 'named_places_checked':count}
 
 
 @router.post("/search")
