@@ -1,0 +1,21 @@
+name: Packaged desktop frontend
+on:
+  push:
+    branches: [package/civicai-desktop-frontend]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CivicAI-Ready-Frontend
+          path: dist
+          retention-days: 3
