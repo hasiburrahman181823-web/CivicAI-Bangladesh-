@@ -42,8 +42,34 @@ def scope_model():
     return index_head(json.loads(path.read_text(encoding="utf-8")))
 
 
-def public_category(text, selected=None, suggestion=None):
+BANGLISH_ALIASES = {
+    "resta": "rasta", "rastaa": "rasta", "rastha": "rasta", "raasta": "rasta",
+    "kharep": "kharap", "kharab": "kharap", "khrp": "kharap",
+    "vanga": "bhanga", "venghe": "bhenge",
+    "moila": "moyla", "moela": "moyla", "moyela": "moyla",
+    "bidhut": "bidyut", "biddut": "bidyut", "bidut": "bidyut",
+}
+PRIVATE_ISSUE = re.compile(
+    r"\b(?:unpaid salary|(?:employer|shop|company).{0,60}(?:did not|didn't|does not|won't).{0,20}pay|"
+    r"(?:my|amar) (?:laptop|computer|phone).{0,40}(?:broken|kharap|nosto|not start))\b"
+    r"|(?:আমার|কেনা).{0,35}(?:ল্যাপটপ|কম্পিউটার|মোবাইল).{0,20}(?:নষ্ট|খারাপ)"
+    r"|(?:বেতন|beton).{0,25}(?:দেয়নি|দেয়নি|পাইনি|dei nai)", re.I)
+PUBLIC_FAILURE = re.compile(
+    r"\b(?:potholes?|(?:broken|damaged|blocked) (?:road|pavement|footpath)|"
+    r"road (?:is broken|is damaged|damage)|rasta (?:kharap|bhanga|bhenge)|"
+    r"no water|pani (?:nai|nei)|garbage|rubbish|power outage|exposed wire)\b"
+    r"|রাস্তা.{0,15}(?:ভাঙা|ভেঙে|খারাপ)|গর্ত|পানি নেই|ময়লা|ময়লা|বিদ্যুৎ নেই", re.I)
+
+
+def normalize_public_text(text):
     normalized = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"[a-z]+", lambda match: BANGLISH_ALIASES.get(match[0], match[0]), normalized)
+
+
+def public_category(text, selected=None, suggestion=None):
+    normalized = normalize_public_text(text)
+    if PRIVATE_ISSUE.search(normalized) and not PUBLIC_FAILURE.search(normalized):
+        return None
     matches = {category: len(set(re.findall(pattern, normalized)))
                for category, pattern in PUBLIC_ISSUE_TERMS.items()}
     if selected is not None and selected not in matches:

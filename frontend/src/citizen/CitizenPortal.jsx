@@ -404,7 +404,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
           const {area, text, category, time, language, location, latitude, longitude} = draft.form;
           const legacyPin = latitude && longitude
             ? {latitude: Number(latitude), longitude: Number(longitude)} : null;
-          setForm({...emptyForm, area, text, category, time, language, location: location ?? legacyPin});
+          setForm({...emptyForm, area, text, category: issueCategories.includes(category) ? category : '', time, language, location: location ?? legacyPin});
           setEvidence(draft.evidence || null);
           if (fileInput.current) fileInput.current.value = '';
           setSuggestion(null);
@@ -468,6 +468,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
         signal: controller.signal,
       });
       setSuggestion({category: analysis.category, analysis});
+      if (issueCategories.includes(analysis.category)) setForm(current => ({...current, category: analysis.category}));
     } catch (failure) {
       setSuggestion(null);
       setError(failure);
@@ -578,7 +579,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
         <label>{t.complaintCategory}
           <select name="category" value={form.category} onChange={change} disabled={busy}>
             <option value="">{language==='bn'?'বর্ণনা থেকে নির্ধারণ করুন':'Detect from description'}</option>
-            {['Safety','Gas','Fire'].map((value,i)=><option value={value} key={value}>{language==='bn'?['জননিরাপত্তা','গ্যাস','অগ্নিকাণ্ড'][i]:value}</option>)}
             {t.issues.map(([label], index) => <option key={issueCategories[index]} value={issueCategories[index]}>{label}</option>)}
           </select>
         </label>
@@ -656,6 +656,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
 
 function TriageSuggestion({result, category = result?.category, guidance, t, language, number}) {
   const translate = message => translateWorkspace(language, message);
+  const action = result?.suggested_action?.[language === 'bn' ? 'bn' : 'en'] || guidance;
   return <section className="citizen-triage">
     <h3>{t.suggestion}</h3>
     <dl>
@@ -668,7 +669,7 @@ function TriageSuggestion({result, category = result?.category, guidance, t, lan
     {result?.department && <p>{result.department[language==='bn'?'bn':'en']}</p>}
     {result?.summary && <p>{result.summary}</p>}
     {result?.emergency && <strong>{language==='bn'?'জরুরি পর্যালোচনা':'Emergency review'}</strong>}
-    {guidance && <p>{guidance}</p>}
+    {action && <p>{action}</p>}
     {result && <>
       <details>
         <summary>{t.explanation}</summary>

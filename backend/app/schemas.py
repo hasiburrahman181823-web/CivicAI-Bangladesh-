@@ -149,7 +149,7 @@ class ReviewInput(BaseModel):
 
 
 class ComplaintSuggestion(BaseModel):
-    category: str | None = Field(default=None, max_length=32)
+    category: Literal['Road', 'Water', 'Waste', 'Electricity'] | None = None
     text: str = Field(min_length=5, max_length=1000)
     language: Literal['Bangla', 'English', 'Banglish'] = 'English'
 
@@ -164,7 +164,7 @@ class ComplaintSuggestion(BaseModel):
 
 class ComplaintSubmission(ComplaintInput):
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    category: str | None = Field(default=None, max_length=32)
+    category: Literal['Road', 'Water', 'Waste', 'Electricity'] | None = None
     mobile: str | None = Field(default=None, max_length=32)
 
     @field_validator("mobile")

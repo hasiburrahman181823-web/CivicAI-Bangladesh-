@@ -96,7 +96,9 @@ async def validation_error(request, error):
     # Default Pydantic details may echo passwords, tokens or private complaint input.
     details = [{"field":".".join(map(str,item["loc"])), "type":item["type"]}
                for item in error.errors()]
-    return JSONResponse(status_code=422,content={"detail":"Check the submitted fields","fields":details})
+    category_error = any(item["loc"][-1:] == ("category",) and item["type"] == "literal_error" for item in error.errors())
+    detail = "Choose Road, Water, Waste or Electricity as the complaint category" if category_error else "Check the submitted fields"
+    return JSONResponse(status_code=422,content={"detail":detail,"fields":details})
 
 @app.exception_handler(OperationalError)
 async def database_unavailable(request, error):
@@ -281,23 +283,24 @@ def logout(request: Request, response: Response, db=Depends(get_db)):
 @app.post('/api/analyze')
 def analysis(data: ComplaintSuggestion, request: Request):
     throttle(request, 'analyze', 10)
-    result = analyze_public_complaint(redact_contact(data.text), data.language, selected=data.category)
+    result = analyze_public_complaint(redact_contact(data.text), data.language)
     review = result.pop("assessment")
-    return {**result, "department":review["department"],"summary":review["summary"],"emergency":review["emergency"]}
+    return {**result, "department":review["department"],"summary":review["summary"],"emergency":review["emergency"], "suggested_action": review["suggested_action"]}
 
 def analyze_public_complaint(text, language, *, selected=None, occurred_at=None):
     normalized = normalize_report(text)
-    explicit = category_hint(text) or category_hint(normalized)
-    category = explicit if explicit and selected in (None, explicit) else public_category(text, selected)
+    if selected is not None and selected not in PUBLIC_ISSUE_TERMS:
+        raise HTTPException(422, UNSUPPORTED_CATEGORY)
+    category = public_category(text, selected)
     if category is None and normalized != text and selected in (None, *PUBLIC_ISSUE_TERMS):
         category = public_category(normalized, selected)
     if category is None:
-        alternative = public_category(text) if selected in PUBLIC_ISSUE_TERMS else None
+        alternative = (public_category(text) or public_category(normalized)) if selected in PUBLIC_ISSUE_TERMS else None
         if alternative is not None:
             raise HTTPException(422, f"Complaint text appears to describe {alternative}. Check the category or description")
         raise HTTPException(422, UNSUPPORTED_CATEGORY)
     result = analyze(text, text_model, language)
-    category = explicit if explicit and selected in (None, explicit) else (public_category(text, selected, result["category"]) or category)
+    category = public_category(text, selected, result["category"]) or category
     if result["category"] != category:
         result["category"] = category
         result["keywords"] = []

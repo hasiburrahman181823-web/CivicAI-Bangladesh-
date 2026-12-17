@@ -80,7 +80,7 @@ export const copy = {
     status: {Submitted: 'জমা হয়েছে', 'Under review': 'পর্যালোচনায়', 'In progress': 'কাজ চলছে', Resolved: 'সমাধান হয়েছে'},
     complaintCategory: 'অভিযোগের ক্যাটাগরি',
     chooseComplaintCategory: 'ক্যাটাগরি বেছে নিন',
-    outsideCategory: 'গ্রহণযোগ্য ক্যাটাগরির একটি বেছে নিয়ে ওই সমস্যাটি বিবরণে স্পষ্ট করে লিখুন।',
+    outsideCategory: 'এই বর্ণনাটি চারটি সেবার মধ্যে পড়ছে না। রাস্তা, পানি ও নিষ্কাশন, বর্জ্য অথবা বিদ্যুৎ সংক্রান্ত সমস্যাটি লিখে আবার চেষ্টা করুন।',
     issuesTitle: 'কী ধরনের সমস্যা জানাতে পারেন?',
     issues: [
       ['রাস্তা ও চলাচল', 'ভাঙা রাস্তা, গর্ত বা চলাচলের বাধা'],
@@ -222,7 +222,7 @@ export const copy = {
     status: {Submitted: 'Submitted', 'Under review': 'Under review', 'In progress': 'In progress', Resolved: 'Resolved'},
     complaintCategory: 'Complaint category',
     chooseComplaintCategory: 'Choose a category',
-    outsideCategory: 'Choose a supported category and describe that issue in the details.',
+    outsideCategory: 'This description is outside the four supported services. Describe a road, water or drainage, waste, or electricity issue and try again.',
     issuesTitle: 'What can you report?',
     issues: [
       ['Roads and access', 'Potholes, damaged roads or blocked access'],
