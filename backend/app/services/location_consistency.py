@@ -3,7 +3,6 @@ import math
 import re
 import unicodedata
 from contextlib import closing
-from functools import lru_cache
 
 from fastapi import HTTPException
 
@@ -62,19 +61,32 @@ def distance(lat, lon, row):
     return 6371000 * 2 * math.asin(min(1, math.sqrt(a)))
 
 
-@lru_cache(maxsize=4)
-def gazetteer(path):
+def gazetteer(value):
     # Reuse the same read-only map as search/reverse; never geocode complaint text externally.
     with closing(location.connect()) as db:
-        # Start with the small locality spatial table. Joining from the full FTS
-        # table can scan every street/address in the country on a cold server.
-        rows = [dict(row) for row in db.execute("SELECT p.*,n.terms FROM locality l CROSS JOIN place p ON p.id=l.id CROSS JOIN names n ON n.rowid=p.id")]
         trusted = {normalized(alias) for group in AREA_ALIASES for alias in group}
-        # OSM neighbourhood nodes may not also appear in GeoNames.
-        expression = ' OR '.join('"'+alias.replace('"','""')+'"' for alias in sorted(trusted))
-        for row in db.execute("SELECT p.*,n.terms FROM names n JOIN place p ON p.id=n.rowid WHERE names MATCH ? AND p.kind='landmark'", (expression,)):
-            if any(normalized(row[key] or '') in trusted for key in ('name', 'en', 'bn')):
-                rows.append(dict(row))
+        wanted = set()
+        for word in re.findall(r'[a-z0-9\u0980-\u09ff]+', value):
+            if word in BROAD|MARKERS|GENERIC|CONNECTORS:
+                continue
+            wanted.add(word)
+            wanted.add(re.sub(r'[0-9]+$', '', word))
+            for suffix in ('er', 'te', 'e', 'r', '\u09c7\u09b0', '\u09a4\u09c7', '\u098f', '\u09c7', '\u09b0'):
+                if word.endswith(suffix):
+                    wanted.add(word[:-len(suffix)])
+        # Resolve spelling aliases before querying, including Banglish suffixes.
+        for group in AREA_ALIASES:
+            if any(normalized(alias) in wanted for alias in group):
+                wanted.update(normalized(alias) for alias in group)
+        wanted = {word for word in wanted if len(word)>=3 and word not in BROAD|GENERIC|MARKERS}
+        rows = []
+        if wanted:
+            expression = ' OR '.join('"'+word.replace('"','""')+'"' for word in sorted(wanted))
+            slots = ','.join('?' for _ in trusted)
+            # FTS narrows the map to names actually present in this description.
+            # Do not construct a country-wide dictionary/regex on each cold boot.
+            query = f"SELECT p.*,n.terms FROM names n JOIN place p ON p.id=n.rowid WHERE names MATCH ? AND (p.kind='locality' OR (p.kind='landmark' AND (lower(p.name) IN ({slots}) OR lower(p.en) IN ({slots}) OR p.bn IN ({slots}))))"
+            rows = [dict(row) for row in db.execute(query, (expression, *trusted, *trusted, *trusted))]
     aliases = {}
     for row in rows:
         context = {normalized(s) for s in (row['context'] or '').split(',')}
@@ -91,10 +103,8 @@ def gazetteer(path):
         if linked:
             for alias in group:
                 aliases.setdefault(normalized(alias), {}).update(linked)
-    if not aliases:
-        raise HTTPException(503, 'Location verification is temporarily unavailable. Try again shortly.')
     suffix = r'(?:er|e|te|r|এর|ের|তে|ে|র)?'
-    pattern = re.compile(r'(?<!\w)(?P<place>' + '|'.join(re.escape(k) for k in sorted(aliases, key=len, reverse=True)) + ')' + suffix + r'(?=$|\W|[0-9])')
+    pattern = re.compile(r'(?<!\w)(?P<place>' + '|'.join(re.escape(k) for k in sorted(aliases, key=len, reverse=True)) + ')' + suffix + r'(?=$|\W|[0-9])') if aliases else re.compile(r'(?!)')
     return aliases, pattern
 
 
@@ -168,8 +178,8 @@ def named_institutions(db, value):
 
 
 def verify_description_location(text, latitude, longitude):
-    aliases, pattern = gazetteer(str(location.index_path.resolve()))
     value = normalized(text)
+    aliases, pattern = gazetteer(value)
     with closing(location.connect()) as db:
         institutions = named_institutions(db,value)
         for _,_,rows in institutions:
