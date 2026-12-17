@@ -66,10 +66,13 @@ def distance(lat, lon, row):
 def gazetteer(path):
     # Reuse the same read-only map as search/reverse; never geocode complaint text externally.
     with closing(location.connect()) as db:
-        rows = [dict(row) for row in db.execute("SELECT p.*,n.terms FROM place p JOIN names n ON n.rowid=p.id WHERE p.kind='locality'")]
+        # Start with the small locality spatial table. Joining from the full FTS
+        # table can scan every street/address in the country on a cold server.
+        rows = [dict(row) for row in db.execute("SELECT p.*,n.terms FROM locality l CROSS JOIN place p ON p.id=l.id CROSS JOIN names n ON n.rowid=p.id")]
         trusted = {normalized(alias) for group in AREA_ALIASES for alias in group}
         # OSM neighbourhood nodes may not also appear in GeoNames.
-        for row in db.execute("SELECT p.*,n.terms FROM place p JOIN names n ON n.rowid=p.id WHERE p.kind='landmark'"):
+        expression = ' OR '.join('"'+alias.replace('"','""')+'"' for alias in sorted(trusted))
+        for row in db.execute("SELECT p.*,n.terms FROM names n JOIN place p ON p.id=n.rowid WHERE names MATCH ? AND p.kind='landmark'", (expression,)):
             if any(normalized(row[key] or '') in trusted for key in ('name', 'en', 'bn')):
                 rows.append(dict(row))
     aliases = {}
