@@ -71,7 +71,7 @@ def test_selected_category_must_match_for_submission(monkeypatch):
         assert result.json()["category"] == "Road"
 
 def test_saved_drafts_and_public_form_cannot_expose_extra_categories():
-    source = Path("frontend/src/citizen/CitizenPortal.jsx").read_text()
+    source = Path("frontend/src/citizen/CitizenPortal.jsx").read_text(encoding="utf-8")
     assert "['Safety','Gas','Fire'].map" not in source
     assert "issueCategories.includes(category) ? category : ''" in source
     assert "if (issueCategories.includes(analysis.category))" in source
