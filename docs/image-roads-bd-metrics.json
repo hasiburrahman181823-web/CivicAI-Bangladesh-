@@ -1,0 +1,99 @@
+{
+  "dataset": "roads_bd",
+  "classes": [
+    "Damaged_Roads",
+    "Good_Roads"
+  ],
+  "raw_candidates": 450,
+  "unique_usable": 450,
+  "conflicting_hashes": 0,
+  "selected_C": 10,
+  "counts": {
+    "train": 288,
+    "validation": 72,
+    "test": 90
+  },
+  "validation": {
+    "accuracy": 0.9305555555555556,
+    "balanced_accuracy": 0.8903846153846153,
+    "confusion_matrix": [
+      [
+        51,
+        1
+      ],
+      [
+        4,
+        16
+      ]
+    ],
+    "per_class": {
+      "Damaged_Roads": {
+        "precision": 0.9272727272727272,
+        "recall": 0.9807692307692307,
+        "f1-score": 0.9532710280373832,
+        "support": 52.0
+      },
+      "Good_Roads": {
+        "precision": 0.9411764705882353,
+        "recall": 0.8,
+        "f1-score": 0.8648648648648649,
+        "support": 20.0
+      },
+      "accuracy": 0.9305555555555556,
+      "macro avg": {
+        "precision": 0.9342245989304813,
+        "recall": 0.8903846153846153,
+        "f1-score": 0.909067946451124,
+        "support": 72.0
+      },
+      "weighted avg": {
+        "precision": 0.9311348781937018,
+        "recall": 0.9305555555555556,
+        "f1-score": 0.9287137604894613,
+        "support": 72.0
+      }
+    }
+  },
+  "test": {
+    "accuracy": 0.9888888888888889,
+    "balanced_accuracy": 0.98,
+    "confusion_matrix": [
+      [
+        65,
+        0
+      ],
+      [
+        1,
+        24
+      ]
+    ],
+    "per_class": {
+      "Damaged_Roads": {
+        "precision": 0.9848484848484849,
+        "recall": 1.0,
+        "f1-score": 0.9923664122137404,
+        "support": 65.0
+      },
+      "Good_Roads": {
+        "precision": 1.0,
+        "recall": 0.96,
+        "f1-score": 0.9795918367346939,
+        "support": 25.0
+      },
+      "accuracy": 0.9888888888888889,
+      "macro avg": {
+        "precision": 0.9924242424242424,
+        "recall": 0.98,
+        "f1-score": 0.9859791244742171,
+        "support": 90.0
+      },
+      "weighted avg": {
+        "precision": 0.9890572390572391,
+        "recall": 0.9888888888888889,
+        "f1-score": 0.9888179190251164,
+        "support": 90.0
+      }
+    }
+  },
+  "limits": "Internal random photo split; verify on newly collected complaint photos before automatic rejection."
+}
