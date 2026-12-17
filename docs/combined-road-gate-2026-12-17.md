@@ -20,13 +20,25 @@ also run through the image decoder and classifier: unrelated, Road, Road.
 
 The gate only applies to road-looking photos. Other complaint categories
 continue to use the existing prompt checker. A clearly good road returns
-`unrelated`; a strongly damaged road may resolve a close prompt-score tie.
+`unrelated`.
 Ambiguous photos remain uncertain and ask for a clearer image. The good-road
 probability cutoff of 0.5 was inspected against the test partitions while
 choosing the release rule, so the combined-rule counts are exploratory and
 must not be treated as an unbiased prospective estimate. The datasets do
 not cover every unrelated image or actual submitted complaint. Staff review
 and fresh event-disjoint field evaluation remain necessary.
+
+## Safety correction
+
+The close prompt-score tie rescue was removed in commit `a73ae4e` after a
+cross-category audit found that 933 of 5002 mosquito-area photos would have
+been accepted as Road evidence. With ordinary prompt matching plus the
+good-road gate, 147 of those 5002 photos were still accepted, compared with
+164 with the original prompt-only rule. This remains an unacceptable error
+for a claim of perfect wrong-photo rejection. The combined-rule counts above
+describe the earlier candidate, not the current deployed decision. A trial
+hard-negative model reduced mosquito false accepts but rejected many genuine
+road images, so it was not deployed.
 
 Reproduce the head from cached features:
 `python -m backend.ml_training.scripts.train_combined_road_gate
