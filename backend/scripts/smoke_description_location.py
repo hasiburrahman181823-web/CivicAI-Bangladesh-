@@ -32,7 +32,7 @@ def main():
             'latitude': wrong['latitude'], 'longitude': wrong['longitude']}
     for attempt in range(24):
         status, body = request('/api/location/validate', case)
-        if status != 404:
+        if status not in (404, 405, 502, 503):
             break
         time.sleep(15)
     assert status == 422 and body['detail'].startswith('Description location does not match'), (status, body)
