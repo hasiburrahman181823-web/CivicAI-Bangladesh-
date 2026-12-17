@@ -1,0 +1,67 @@
+name: Complete local project assets
+on:
+  push:
+    branches: [package/civicai-full-project]
+permissions:
+  contents: read
+jobs:
+  windows-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Collect Windows runtime dependencies
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess, sys, urllib.request
+          out=Path('bundle-assets/runtime')
+          wheels=out/'wheels'
+          wheels.mkdir(parents=True)
+          requirements=Path('backend/requirements.txt').read_text().replace('uvicorn[standard]','uvicorn')
+          requirements+='\n'+Path('backend/requirements-ml.txt').read_text()
+          requirements='\n'.join(line for line in requirements.splitlines() if not line.startswith('avro.py'))
+          requirements+='\npython-dotenv\nopenpyxl\npyarrow\nosmium==4.4.0\nctranslate2==4.7.1\ncolorama\ntzdata\n'
+          Path('bundle-requirements.txt').write_text(requirements)
+          subprocess.run([sys.executable,'-m','pip','download','--only-binary=:all:','--platform','win_amd64','--python-version','3.14','--implementation','cp','--abi','cp314','--abi','abi3','-d',str(wheels),'-r','bundle-requirements.txt'],check=True)
+          subprocess.run([sys.executable,'-m','pip','wheel','--no-deps','-w',str(wheels),'avro.py>=2024.1'],check=True)
+          urllib.request.urlretrieve('https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip',out/'python-3.14.11-embed-amd64.zip')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CivicAI-Windows-Dependencies
+          path: bundle-assets/runtime
+          retention-days: 3
+          compression-level: 0
+  offline-map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: pip install osmium==4.4.0
+      - run: python backend/scripts/build_address_index.py bundle-assets/map
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CivicAI-Offline-Bangladesh-Map
+          path: bundle-assets/map
+          retention-days: 3
+  language-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python backend/scripts/install_language_models.py bundle-assets/language-models
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CivicAI-Language-Models
+          path: bundle-assets/language-models
+          retention-days: 3
