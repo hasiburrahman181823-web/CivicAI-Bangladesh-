@@ -92,15 +92,11 @@ def label_frame(image):
         scores[label] = float(similarities[offset:offset + len(prompts)].max())
         offset += len(prompts)
     first, second = sorted(scores, key=scores.get, reverse=True)[:2]
-    road_score = scores["Road"]
-    # Require visual Road similarity before the trained head resolves a prompt tie.
-    road_candidate = road_score >= 0.24 and road_score >= scores[first] - 0.02
-    if first == "Road" or road_candidate:
+    # Close prompt ties also occur in unrelated photos. Never promote them.
+    if first == "Road":
         good_probability = good_road_probability(normalize(vector)[0])
         if good_probability >= road_parameters()[2]:
             return "unrelated"
-        if road_candidate and good_probability < 0.2:
-            return "Road"
     if scores[first] < MIN_SIMILARITY or scores[first] - scores[second] < MATCH_MARGIN:
         return None
     return first
