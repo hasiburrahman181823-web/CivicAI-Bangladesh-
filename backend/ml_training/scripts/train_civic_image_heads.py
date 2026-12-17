@@ -89,6 +89,8 @@ def train(archive, kind, output):
         raise ValueError(f"{kind}: expected two classes, found {classes}")
     train_val, test = train_test_split(np.arange(len(y)), test_size=.2, stratify=y, random_state=42)
     train_idx, val = train_test_split(train_val, test_size=.2, stratify=y[train_val], random_state=43)
+    np.savez(output / f"{kind}_features.npz", vectors=X, labels=y,
+             train=train_idx, validation=val, test=test)
     choices = []
     for c in (.01, .1, 1, 10):
         model = LogisticRegression(C=c, class_weight="balanced", max_iter=500, random_state=42)
@@ -101,7 +103,6 @@ def train(archive, kind, output):
               "validation": report(y[val], model.predict(X[val]), classes),
               "test": report(y[test], model.predict(X[test]), classes),
               "limits": "Internal random photo split; verify on newly collected complaint photos before automatic rejection."}
-    output.mkdir(parents=True, exist_ok=True)
     (output / f"{kind}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     np.savez(output / f"{kind}.npz", classes=model.classes_, coef=model.coef_.astype(np.float32),
              intercept=model.intercept_.astype(np.float32))
@@ -113,7 +114,9 @@ def main():
     parser.add_argument("road_zip", type=Path)
     parser.add_argument("wire_zip", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--only-roads", action="store_true")
     args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         inner = Path(directory) / "road.zip"
         with ZipFile(args.road_zip) as outer:
@@ -122,8 +125,9 @@ def main():
                 shutil.copyfileobj(source, target)
         with ZipFile(inner) as archive:
             train(archive, "roads_bd", args.output)
-    with ZipFile(args.wire_zip) as archive:
-        train(archive, "wires", args.output)
+    if not args.only_roads:
+        with ZipFile(args.wire_zip) as archive:
+            train(archive, "wires", args.output)
 
 
 if __name__ == "__main__":
