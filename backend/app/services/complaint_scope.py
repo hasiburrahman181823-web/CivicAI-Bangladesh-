@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..ml.intake import classify_head, index_head
+from .complaint_meaning import STREET_LIGHT, active_issue_text
 
 # These terms describe accepted public services.
 PUBLIC_ISSUE_TERMS = {
@@ -68,12 +69,13 @@ OUTSIDE_SERVICE_ISSUE = re.compile(
 
 
 def normalize_public_text(text):
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.sub(r"[a-z]+", lambda match: BANGLISH_ALIASES.get(match[0], match[0]), normalized)
+    normalized = unicodedata.normalize("NFKC", text).casefold().replace('’', "'")
+    normalized = re.sub(r"[a-z]+", lambda match: BANGLISH_ALIASES.get(match[0], match[0]), normalized)
+    return STREET_LIGHT.sub('streetlight', normalized)
 
 
 def public_category(text, selected=None, suggestion=None):
-    normalized = normalize_public_text(text)
+    normalized, denied = active_issue_text(normalize_public_text(text))
     if (PRIVATE_ISSUE.search(normalized) or OUTSIDE_SERVICE_ISSUE.search(normalized)) and not PUBLIC_FAILURE.search(normalized):
         return None
     matches = {category: len(set(re.findall(pattern, normalized)))
@@ -81,6 +83,10 @@ def public_category(text, selected=None, suggestion=None):
     if selected is not None and selected not in matches:
         return None
     if not any(matches.values()):
+        # The fallback model must not resurrect a problem that was explicitly
+        # denied. A remaining, explicitly described issue still matches above.
+        if denied:
+            return None
         prediction = classify_head(normalized, scope_model(), minimum_confidence=.75)
         return prediction if prediction in matches and selected in (None, prediction) else None
     if selected is not None:

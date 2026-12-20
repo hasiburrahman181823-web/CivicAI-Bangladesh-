@@ -1,7 +1,7 @@
 name: Portal validation
 on:
   push:
-    branches: [fix/four-category-description-validation, fix/immediate-citizen-receipts, fix/description-map-location, civicai-account-profile]
+    branches: [fix/four-category-description-validation, fix/immediate-citizen-receipts, fix/description-map-location, fix/six-intake-regressions, civicai-account-profile]
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,11 @@ jobs:
       - run: python -m pytest backend/tests -q
       - run: npm ci
       - run: npm run build
+      - name: Install isolated browser test dependencies
+        run: pip install playwright==1.58.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify desktop and mobile complaint form in both languages
+        run: python backend/scripts/smoke_intake_form.py
   live-smoke:
     if: github.ref == 'refs/heads/civicai-account-profile'
     runs-on: ubuntu-latest
@@ -33,6 +38,11 @@ jobs:
       - run: python backend/scripts/smoke_public_category.py
       - name: Check description and map pin consistency
         run: python backend/scripts/smoke_description_location.py
+      - name: Install live frontend browser check
+        run: pip install playwright==1.58.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify deployed form without creating complaints
+        run: python backend/scripts/smoke_intake_form.py --base-url https://civicai-bangladesh-live-tivv.onrender.com
       - name: Check registered email delivery configuration
         run: |
           python - <<'PY'

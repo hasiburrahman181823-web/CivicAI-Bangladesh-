@@ -22,6 +22,7 @@ const launchYear = 2026;
 const issueIcons = [Construction, Droplets, Trash2, Zap];
 const issueCategories = ['Road', 'Water', 'Waste', 'Electricity'];
 const languages = ['Bangla', 'English', 'Banglish'];
+const complaintMinimumLength = 5;
 const emptyForm = {area: '', text: '', category: '', time: '', language: '', location: null, mobile: ''};
 const isPreview = import.meta.env.VITE_UI_PREVIEW === '1';
 const hasLocalEmailPreview = Boolean(document.querySelector('meta[name="civicai-preview-inbox"]'));
@@ -445,12 +446,13 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
 
   function change(event) {
     const {name, value} = event.target;
-    setForm(current => ({...current, [name]: value, ...(name === 'area' ? {location: null} : {})}));
+    setForm(current => ({...current, [name]: value, ...(name === 'area' ? {location: null} : {}),
+      ...(name === 'text' ? {category: ''} : {})}));
     setError(null);
     if (name === 'category') {
       setSuggestion(null);
     } else if (name === 'text' || name === 'language') {
-      setSuggestion(current => current?.analysis ? {category: current.category} : current);
+      setSuggestion(null);
     }
   }
 
@@ -458,7 +460,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
     if (isPreview || busy) return;
     const {category} = form;
     const text = form.text.trim();
-    if (text.length < 5) {
+    if (text.length < complaintMinimumLength) {
       if (category) setSuggestion({category});
       else setError('shortReport');
       return;
@@ -488,7 +490,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
     event.preventDefault();
     if (isPreview || busy || checkingSession) return;
     const {area, text, location} = form;
-    if (text.trim().length < 10) {
+    if (text.trim().length < complaintMinimumLength) {
       setError('shortReport');
       return;
     }
@@ -592,7 +594,7 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
         <label htmlFor="complaint-description">{t.details}</label>
         <div className="citizen-description-box">
           <textarea id="complaint-description" name="text" value={form.text} onChange={change}
-            placeholder={t.detailsPlaceholder} minLength={10} maxLength={1000} rows={2} required disabled={busy}/>
+            placeholder={t.detailsPlaceholder} minLength={complaintMinimumLength} maxLength={1000} rows={2} required disabled={busy}/>
           <div className="citizen-description-tools">
             <button className="citizen-ai-chip" type="button" onClick={getSuggestion}
               disabled={busy || isPreview} aria-controls="complaint-suggestion">
@@ -632,6 +634,8 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
         </button>}
         <small id="evidence-help">{report.evidenceHelp}</small>
       </div>
+      <ComplaintLocation t={t} language={language} area={form.area} onChange={change}
+        location={form.location} onLocation={(location, address) => setForm(current => ({...current, location, area: address ?? current.area}))} disabled={busy}/>
       <details className="citizen-optional">
         <summary>{t.extra}<span>{t.optional}</span></summary>
         <div className="citizen-form-row">
@@ -646,8 +650,6 @@ function ComplaintForm({t, language, onTrack, session, checkingSession, onExpire
             </select>
           </label>
         </div>
-        <ComplaintLocation t={t} language={language} area={form.area} onChange={change}
-          location={form.location} onLocation={(location, address) => setForm(current => ({...current, location, area: address ?? current.area}))} disabled={busy}/>
       </details>
       {error && <p className="citizen-error" role="alert">{error === 'dhakaOnly' ? (language === 'bn' ? 'শুধু ঢাকা জেলার অভিযোগ গ্রহণ করা হয়। মানচিত্রে ঢাকা জেলার স্থান নির্বাচন করুন।' : 'Only complaints within Dhaka district are accepted. Select a Dhaka map pin.') : typeof error === 'string' ? report[error] || t[error] : (evidence && evidenceFeedback(error, language)) || errorCopy(t, error, 'report')}</p>}
       <button className="citizen-button citizen-submit" type="submit" value="submit" disabled={busy || isPreview || checkingSession}>

@@ -108,7 +108,7 @@ class TrackingInput(BaseModel):
 
 class ComplaintInput(BaseModel):
     title: str = Field(min_length=5, max_length=120)
-    text: str = Field(min_length=10, max_length=1000)
+    text: str = Field(min_length=5, max_length=1000)
     area: str = Field(min_length=2, max_length=1000)
     language: Literal['Bangla', 'English', 'Banglish'] = 'English'
     latitude: float | None = Field(default=None, ge=-90, le=90)
@@ -125,7 +125,7 @@ class ComplaintInput(BaseModel):
 
     @model_validator(mode='after')
     def validate_context(self):
-        if len(self.text) < 10 or len(self.title) < 5 or len(self.area) < 2:
+        if len(self.text) < 5 or len(self.title) < 5 or len(self.area) < 2:
             raise ValueError('Provide a meaningful title, description and area')
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError('Provide both latitude and longitude')

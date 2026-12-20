@@ -126,7 +126,7 @@ export function ComplaintLocation({language, t, area, onChange, location, onLoca
   }
 
   return <div className="citizen-complaint-location">
-    <label htmlFor="complaint-area">{t.area}</label>
+    <label htmlFor="complaint-area">{t.area} <span className="citizen-field-qualifier">({t.homeReport.required})</span></label>
     <div className="citizen-location-control">
       <button type="button" className="citizen-location-trigger" aria-label={labels.open}
         aria-haspopup="dialog" onClick={open} disabled={disabled}><MapPin size={19} aria-hidden="true"/></button>
