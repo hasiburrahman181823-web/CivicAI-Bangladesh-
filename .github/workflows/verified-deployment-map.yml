@@ -1,0 +1,33 @@
+name: Prepare verified deployment map
+on:
+  push:
+    branches: [package/verified-address-map]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: CivicAI-Offline-Bangladesh-Map
+          run-id: 50129902855
+          github-token: ${{ github.token }}
+          path: /tmp/verified-map
+      - run: python backend/scripts/pack_address_snapshot.py /tmp/verified-map/places.sqlite deploy/map-release
+      - run: python backend/scripts/install_address_snapshot.py deploy/map-release /tmp/map-check
+      - name: Commit only the verified public map
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/map-release
+          if ! git diff --cached --quiet; then
+            git commit -m "Bundle verified public Bangladesh address snapshot for offline deployment"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
