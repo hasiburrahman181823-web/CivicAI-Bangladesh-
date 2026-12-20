@@ -2,23 +2,40 @@
 import csv
 import io
 import math
+import socket
 import sqlite3
 import sys
 import time
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import osmium
+
+
+@contextmanager
+def download_network(ipv4=False):
+    """Keep normal TLS verification; retry IPv4 when build-host IPv6 is unroutable."""
+    original = socket.getaddrinfo
+    if ipv4:
+        def lookup(host, port, family=0, type=0, proto=0, flags=0):
+            return original(host, port, socket.AF_INET, type, proto, flags)
+        socket.getaddrinfo = lookup
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = original
 
 
 def download(url, target):
     for attempt in range(3):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "CivicAI offline index builder/1.0"})
-            with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as out:
-                while chunk := response.read(1024 * 1024):
-                    out.write(chunk)
+            with download_network(ipv4=attempt>0):
+                with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as out:
+                    while chunk := response.read(1024 * 1024):
+                        out.write(chunk)
             return target
         except OSError:
             if attempt == 2:
