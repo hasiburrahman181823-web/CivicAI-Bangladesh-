@@ -7,7 +7,7 @@ permissions:
 jobs:
   validate:
     if: github.ref != 'refs/heads/civicai-account-profile'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +28,7 @@ jobs:
         run: python backend/scripts/smoke_intake_form.py
   live-smoke:
     if: github.ref == 'refs/heads/civicai-account-profile'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
