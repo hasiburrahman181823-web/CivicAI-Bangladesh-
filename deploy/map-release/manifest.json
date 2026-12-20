@@ -1,0 +1,18 @@
+{
+  "country": "Bangladesh",
+  "source_workflow_run": 50129902855,
+  "snapshot_date_utc": "2026-12-17",
+  "sources": [
+    "https://download.geonames.org/export/dump/BD.zip",
+    "https://download.geofabrik.de/asia/bangladesh-latest.osm.pbf"
+  ],
+  "archive_sha256": "44ad241957f96cea63dcfbf147ebbcc5a625554ef08748398eb4d8b38af4fcf6",
+  "sqlite_sha256": "dfb408a83a8641c6821a7ccd8ce21f482c8efb22c7e7dc11edb9042e7c442b15",
+  "parts": [
+    {
+      "name": "part-000.part",
+      "bytes": 25188967,
+      "sha256": "44ad241957f96cea63dcfbf147ebbcc5a625554ef08748398eb4d8b38af4fcf6"
+    }
+  ]
+}
